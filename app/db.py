@@ -155,15 +155,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 _IMAGE_FIELDS = {"tags", "nl_caption", "rating", "raw", "status", "error", "width", "height", "filename", "size", "blocks",
-                 "sha1", "upscale"}
-_JSON_FIELDS = ("raw", "blocks", "upscale")
+                 "frame", "sha1", "upscale"}
+_JSON_FIELDS = ("raw", "blocks", "frame", "upscale")
 # 新增欄位（舊資料庫自動補上）
-# blocks：白色色塊偵測結果，NULL = 尚未偵測；upscale：waifu2x 放大紀錄（含原圖資訊），NULL = 沒放大過
+# blocks：白色色塊偵測結果，NULL = 尚未偵測；frame：邊框偵測結果，NULL = 尚未偵測；
+# upscale：waifu2x 放大紀錄（含原圖資訊），NULL = 沒放大過
 # 角色篩選：manual = 手動判定；phash / sig = 找重複圖片用的指紋；tags = WD14 標籤；tag_filter = 結果的 tag 篩選；
 # people = 多人圖偵測結果（每個人和每個頭的框、每個人和參考圖的差異）；people_tags = 處理後的圖的 tag（依模式）；
 # people_mode = 多人圖的處理方式（crop / mask，NULL = 不處理）；people_min_side = 裁切後短邊的下限（NULL = 預設）；
 # people_recover = 找回的搜尋範圍（門檻再加多少，NULL = 不找）
-_ADDED_COLUMNS = {"images": [("blocks", "TEXT"), ("upscale", "TEXT")],
+_ADDED_COLUMNS = {"images": [("blocks", "TEXT"), ("upscale", "TEXT"), ("frame", "TEXT")],
                   "finder_sessions": [("tag_filter", "TEXT"), ("people_mode", "TEXT"),
                                       ("people_min_side", "INTEGER"), ("people_recover", "REAL")],
                   "finder_images": [("manual", "INTEGER"), ("phash", "TEXT"), ("sig", "BLOB"), ("tags", "TEXT"),
@@ -278,12 +279,13 @@ def add_image(project_id: str, **fields: Any) -> dict[str, Any]:
     status = "done" if fields.get("tags") or fields.get("nl_caption") else "pending"
     _x(
         """INSERT INTO images (id, project_id, filename, original_name, rel_path, width, height, size, sha1,
-                               tags, nl_caption, status, blocks, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                               tags, nl_caption, status, blocks, frame, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (iid, project_id, fields["filename"], fields["original_name"], fields.get("rel_path", ""),
          fields.get("width"), fields.get("height"), fields.get("size"), fields.get("sha1"),
          tags, fields.get("nl_caption") or "", status,
-         json.dumps(fields["blocks"]) if fields.get("blocks") is not None else None, now, now),
+         json.dumps(fields["blocks"]) if fields.get("blocks") is not None else None,
+         json.dumps(fields["frame"]) if fields.get("frame") is not None else None, now, now),
     )
     return get_image(iid)  # type: ignore[return-value]
 

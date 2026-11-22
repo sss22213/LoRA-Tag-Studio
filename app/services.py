@@ -19,10 +19,11 @@ from . import db, jobs, storage
 from concurrent.futures import ThreadPoolExecutor
 
 from .config import settings
-from .pipeline import block_tags, caption_for, config_problem
+from .pipeline import block_tags, caption_for, config_problem, frame_tags
 from .i18n import t, tr
 from .profiles import PROFILES, default_settings, normalize_settings, profile_name
 from .tagging.blocks import detect_white_blocks, has_blocks
+from .tagging.frames import detect_frame, has_frame
 from .tagging.postprocess import (
     apply_filters,
     count_tokens_estimate,
@@ -62,6 +63,9 @@ def image_out(img: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         "blocks": img.get("blocks"),  # 白色色塊偵測結果（null = 尚未偵測）
         "has_blocks": has_blocks(img.get("blocks")),
         "block_tag_applied": bool(block_tags(img, s)),  # caption 已加上白色色塊關鍵字
+        "frame": img.get("frame"),  # 邊框偵測結果：sides = 各邊的厚度（比例），null = 尚未偵測
+        "has_frame": has_frame(img.get("frame")),
+        "frame_tag_applied": bool(frame_tags(img, s)),  # caption 已加上邊框關鍵字
         "upscale": img.get("upscale"),  # waifu2x 放大 / 降噪紀錄（含原圖尺寸），null = 沒處理過
         # 上次用 Claude / Codex 修正的紀錄（可以還原），null = 沒修正過
         "refined": ({k: prev.get(k) for k in ("engine", "model", "changes", "kind", "at")}
@@ -192,13 +196,17 @@ def require_image(iid: str, pid: str | None = None) -> dict[str, Any]:
 
 def update_image(pid: str, iid: str, tags: Iterable[str] | str | None = None,
                  nl_caption: str | None = None, has_blocks: bool | None = None,
-                 clear_blocks_override: bool = False) -> dict[str, Any]:
+                 clear_blocks_override: bool = False, has_frame: bool | None = None,
+                 clear_frame_override: bool = False) -> dict[str, Any]:
     p = require_project(pid)
     img = require_image(iid, pid)
     fields: dict[str, Any] = {}
     if has_blocks is not None or clear_blocks_override:  # 手動標記有沒有白色色塊（覆蓋偵測結果）
         fields["blocks"] = {**(img.get("blocks") or {"rects": [], "area": 0}),
                             "override": None if clear_blocks_override else bool(has_blocks)}
+    if has_frame is not None or clear_frame_override:  # 手動標記有沒有邊框（覆蓋偵測結果）
+        fields["frame"] = {**(img.get("frame") or {"sides": {}, "colors": {}}),
+                           "override": None if clear_frame_override else bool(has_frame)}
     if tags is not None:
         fields["tags"] = split_tags(tags)
     if nl_caption is not None:
@@ -232,6 +240,35 @@ def scan_blocks(pid: str, force: bool = False) -> dict[str, Any]:
     with_blocks = [i["id"] for i in imgs if has_blocks(i.get("blocks"))]
     return {"scanned": len(todo), "total": len(imgs), "with_blocks": len(with_blocks), "ids": with_blocks,
             "unscanned": sum(1 for i in imgs if i.get("blocks") is None)}
+
+
+def scan_frames(pid: str, force: bool = False) -> dict[str, Any]:
+    """偵測邊框（上下 / 左右黑邊、任何顏色的色條）。預設只偵測還沒偵測過的圖片（新匯入的圖片會自動偵測）；
+    force 重新偵測全部，保留手動標記。還沒偵測過白色色塊的圖片會一起偵測（貼邊的白色色塊不算邊框）。"""
+    require_project(pid)
+    imgs = db.list_images(pid)
+    todo = [i for i in imgs if force or i.get("frame") is None]
+
+    def scan(img: dict[str, Any]) -> None:
+        fields: dict[str, Any] = {}
+        try:
+            with Image.open(storage.image_path(img)) as im:
+                im.load()
+                if img.get("blocks") is None:
+                    fields["blocks"] = img["blocks"] = detect_white_blocks(im)
+                found = detect_frame(im, img["blocks"].get("rects", []))
+        except OSError:
+            return
+        if (img.get("frame") or {}).get("override") is not None:
+            found["override"] = img["frame"]["override"]
+        db.update_image(img["id"], frame=found, **fields)
+        img["frame"] = found
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(scan, todo))
+    with_frame = [i["id"] for i in imgs if has_frame(i.get("frame"))]
+    return {"scanned": len(todo), "total": len(imgs), "with_frame": len(with_frame), "ids": with_frame,
+            "unscanned": sum(1 for i in imgs if i.get("frame") is None)}
 
 
 def upscale_options() -> dict[str, Any]:

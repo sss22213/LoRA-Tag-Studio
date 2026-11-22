@@ -28,7 +28,7 @@ from . import db
 from .config import settings
 from .exporter import convert_image, dataset_images
 from .i18n import get_lang, t, use_lang
-from .pipeline import block_tags, caption_for
+from .pipeline import caption_for, extra_tags
 from .profiles import PROFILES
 from .tagging.postprocess import canon, split_tags, training_hints
 
@@ -334,15 +334,15 @@ def resolve_lora(ref: str, ecosystem: str) -> str | None:
 def _fit_caption(img: dict[str, Any], s: dict[str, Any]) -> tuple[str, int]:
     """Civitai 的 caption 上限 1024 字：超過時拿掉標籤直到放得下，回傳 (caption, 拿掉幾個標籤)。
     先拿 WD14 分數最低的；沒有分數的（手動加的、VLM 的、角色）最後才拿，由後往前。
-    trigger、分級、自然語言描述、附加標籤與白色色塊關鍵字（含手動加在標籤裡的）都保留（舊做法從結尾截斷，會切掉色塊關鍵字）。"""
+    trigger、分級、自然語言描述、附加標籤與白色色塊 / 邊框關鍵字（含手動加在標籤裡的）都保留（舊做法從結尾截斷，會切掉色塊關鍵字）。"""
     text = caption_for(img, s)
     if len(text) <= MAX_CAPTION:
         return text, 0
     tags = list(img.get("tags") or [])
     scores = {canon(n).lower(): sc for n, sc in (img.get("raw") or {}).get("general") or []}
     score = lambda i: scores.get(canon(tags[i]).lower())  # noqa: E731
-    # 色塊關鍵字就算是手動加在標籤裡（沒偵測到色塊時），也絕不拿掉
-    keep = {canon(k).lower() for k in split_tags(s.get("block_tag"))}
+    # 色塊 / 邊框關鍵字就算是手動加在標籤裡（沒偵測到時），也絕不拿掉
+    keep = {canon(k).lower() for k in split_tags(s.get("block_tag")) + split_tags(s.get("frame_tag"))}
     order = sorted((i for i in range(len(tags)) if canon(tags[i]).lower() not in keep),
                    key=lambda i: (score(i) is None, score(i) or 0, -i))
     removed: set[int] = set()
@@ -351,8 +351,8 @@ def _fit_caption(img: dict[str, Any], s: dict[str, Any]) -> tuple[str, int]:
         text = caption_for({**img, "tags": [tg for j, tg in enumerate(tags) if j not in removed]}, s)
         if len(text) <= MAX_CAPTION:
             return text, len(removed)
-    # 只剩描述還是太長：截斷描述，色塊關鍵字放回最後
-    suffix = ", ".join(block_tags(img, s))
+    # 只剩描述還是太長：截斷描述，色塊 / 邊框關鍵字放回最後
+    suffix = ", ".join(extra_tags(img, s))
     if suffix and text.endswith(suffix):
         text = text[:-len(suffix)].rstrip(", ")
     cut = text[:MAX_CAPTION - (len(suffix) + 2 if suffix else 0)]
@@ -372,7 +372,7 @@ def default_samples(images: list[dict[str, Any]], s: dict[str, Any], n: int = 3)
     step = (len(images) - 1) / max(1, count - 1)
     picks = [images[int(i * step + 0.5)] for i in range(count)]
     out = []
-    no_block = {**s, "block_tag_auto": False}  # 範例圖不要畫出白色色塊
+    no_block = {**s, "block_tag_auto": False, "frame_tag_auto": False}  # 範例圖不要畫出白色色塊和邊框
     for img in picks:
         cap = _caption(img, no_block)[:400]
         if cap and cap not in out:
@@ -381,8 +381,9 @@ def default_samples(images: list[dict[str, Any]], s: dict[str, Any], n: int = 3)
 
 
 def default_negative(s: dict[str, Any]) -> str:
-    """範例圖的負面提示：底模的預設，開啟色塊關鍵字時再加上它，讓範例圖不出現白色色塊。"""
-    parts = [PROFILES[s["profile"]]["a1111"]["negative"]] + ([s["block_tag"]] if s.get("block_tag_auto") else [])
+    """範例圖的負面提示：底模的預設，開啟色塊 / 邊框關鍵字時再加上它，讓範例圖不出現白色色塊和邊框。"""
+    parts = [PROFILES[s["profile"]]["a1111"]["negative"]] + ([s["block_tag"]] if s.get("block_tag_auto") else []) \
+        + ([s["frame_tag"]] if s.get("frame_tag_auto") else [])
     return ", ".join(p for p in parts if p)
 
 

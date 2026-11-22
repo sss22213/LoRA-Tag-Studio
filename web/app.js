@@ -80,7 +80,7 @@ const state = {
   project: null,
   images: [],
   selected: new Set(),
-  filter: { search: '', status: '', rating: '', blocks: false },
+  filter: { search: '', status: '', rating: '', blocks: false, frames: false },
   sideTab: store.get('sideTab', 'settings'),
   pollTimer: null,
   jobId: null,
@@ -613,6 +613,7 @@ async function renderProject(pid) {
           <select id="fStatus"><option value="">${esc(t('ws.all_status'))}</option>${STATUSES.map((k) => `<option value="${k}">${esc(statusName(k))}</option>`).join('')}</select>
           <select id="fRating"><option value="">${esc(t('ws.all_ratings'))}</option>${RATINGS.map((k) => `<option value="${k}">${esc(ratingName(k))}</option>`).join('')}<option value="none">${esc(t('rating.none'))}</option></select>
           <div class="dropdown"><button class="btn sm" id="btnBlocks" title="${esc(t('blocks.button_help'))}"></button></div>
+          <div class="dropdown"><button class="btn sm" id="btnFrames" title="${esc(t('frames.button_help'))}"></button></div>
           <button class="btn sm" id="btnUpscale" title="${esc(t('upscale.button_help'))}"></button>
           <label class="check" title="${esc(t('ws.blur_help'))}"><input type="checkbox" id="fBlur"> ${esc(t('ws.blur'))}</label>
           <input type="range" id="fSize" min="130" max="340" step="10" style="width:100px" title="${esc(t('ws.thumb_size'))}">
@@ -625,11 +626,12 @@ async function renderProject(pid) {
 
   renderProjectHead();
   const f = state.filter;
-  f.search = ''; f.status = ''; f.rating = ''; f.blocks = false;
+  f.search = ''; f.status = ''; f.rating = ''; f.blocks = false; f.frames = false;
   $('#fSearch').oninput = debounce((e) => { f.search = e.target.value; renderGallery(); }, 200);
   $('#fStatus').onchange = (e) => { f.status = e.target.value; renderGallery(); };
   $('#fRating').onchange = (e) => { f.rating = e.target.value; renderGallery(); };
   $('#btnBlocks').onclick = (e) => blocksMenu(e.currentTarget);
+  $('#btnFrames').onclick = (e) => framesMenu(e.currentTarget);
   $('#btnUpscale').onclick = () => upscaleDialog();
   $('#fBlur').checked = store.get('blur', true);
   $('#fBlur').onchange = (e) => { store.set('blur', e.target.checked); $('#gallery').classList.toggle('blur-nsfw', e.target.checked); };
@@ -685,6 +687,7 @@ async function renderProject(pid) {
   renderSide();
   renderGallery();
   if (project.active_job) watchJob(project.active_job.id);
+  autoScanFrames(pid);
 }
 
 function renderProjectHead() {
@@ -700,6 +703,11 @@ function renderProjectHead() {
   if (applied) {
     $('#projBadges').insertAdjacentHTML('beforeend', `<span class="badge ok" title="${esc(t('blocks.status_on', { n: applied, tag: s.block_tag }))}">${
       esc(t('blocks.head_badge', { tag: s.block_tag, n: applied }))}</span>`);
+  }
+  const framed = (state.images || []).filter((i) => i.frame_tag_applied).length;
+  if (framed) {
+    $('#projBadges').insertAdjacentHTML('beforeend', `<span class="badge ok" title="${esc(t('frames.status_on', { n: framed, tag: s.frame_tag }))}">${
+      esc(t('frames.head_badge', { tag: s.frame_tag, n: framed }))}</span>`);
   }
 }
 
@@ -727,7 +735,7 @@ async function reloadImages() {
 
 /* ---------------------------------------------------------------- 圖庫 */
 function filteredImages() {
-  const { search, status, rating, blocks } = state.filter;
+  const { search, status, rating, blocks, frames } = state.filter;
   const pats = search.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   const hit = (pat, text) => {
     if (!pat.includes('*')) return text.includes(pat);
@@ -738,6 +746,7 @@ function filteredImages() {
     if (status && i.status !== status) return false;
     if (rating && (rating === 'none' ? i.rating : i.rating !== rating)) return false;
     if (blocks && !i.has_blocks) return false;
+    if (frames && !i.has_frame) return false;
     return pats.every((p) => i.tags.some((tg) => hit(p, tg.toLowerCase())) || hit(p, (i.nl_caption || '').toLowerCase()) || hit(p, i.original_name.toLowerCase()));
   });
 }
@@ -745,6 +754,7 @@ function filteredImages() {
 const cardCache = new Map();
 function cardFor(img) {
   const sig = [img.thumb_url, img.status, img.caption, img.rating, img.flag, img.error, img.has_blocks, img.block_tag_applied,
+    img.has_frame, img.frame_tag_applied,
     img.upscale?.at, img.refined?.at, state.selected.has(img.id)].join('|');
   const cached = cardCache.get(img.id);
   if (cached && cached.sig === sig) return cached.el;
@@ -752,7 +762,9 @@ function cardFor(img) {
       <div class="thumb"><img loading="lazy" src="${img.thumb_url}" alt=""></div>
       <div class="sel"><input type="checkbox" ${state.selected.has(img.id) ? 'checked' : ''}></div>
       <div class="tl">${img.has_blocks ? `<span class="badge blk ${img.block_tag_applied ? 'ok' : ''}" title="${esc(img.block_tag_applied
-    ? t('blocks.card_applied', { tag: state.project.settings.block_tag }) : t('blocks.card_title'))}">▭${img.block_tag_applied ? '✓' : ''}</span>` : ''}${img.upscale
+    ? t('blocks.card_applied', { tag: state.project.settings.block_tag }) : t('blocks.card_title'))}">▭${img.block_tag_applied ? '✓' : ''}</span>` : ''}${img.has_frame
+    ? `<span class="badge blk ${img.frame_tag_applied ? 'ok' : ''}" title="${esc(img.frame_tag_applied
+      ? t('frames.card_applied', { tag: state.project.settings.frame_tag }) : frameNote(img))}">▣${img.frame_tag_applied ? '✓' : ''}</span>` : ''}${img.upscale
     ? `<span class="badge up" title="${esc(upscaledNote(img))}">${upscaledBadge(img)}</span>` : ''}${img.refined
     ? `<span class="badge ai" title="${esc(t(img.refined.kind === 'tag' ? 'ai.card' : 'refine.card', { engine: t(`settings.vlm_engine_${img.refined.engine}`), changes: img.refined.changes || '' }))}">✦</span>` : ''}${img.rating && img.rating !== 'general' ? ratingBadge(img.rating) : ''}<span class="st ${img.status}" title="${esc(statusName(img.status))}${img.error ? ': ' + esc(img.error) : ''}"></span></div>
       ${img.flag ? `<div class="flag" title="${esc(img.flag)}">⚠ ${esc(t('gallery.will_exclude'))}</div>` : ''}
@@ -797,6 +809,7 @@ function renderGallery() {
   $('#selAll').checked = list.length > 0 && list.every((i) => state.selected.has(i.id));
   renderBulkBar();
   renderBlocksButton();
+  renderFramesButton();
   renderUpscaleButton();
 }
 
@@ -1044,12 +1057,106 @@ function blocksMenu(anchor) {
   ]);
 }
 
-/** 新匯入的圖片裡有白色色塊、但還沒開啟關鍵字時提醒。 */
+/** 新匯入的圖片裡有白色色塊 / 邊框、但還沒開啟關鍵字時提醒。 */
 function blockHint(ids) {
-  if (!ids?.length || state.project.settings.block_tag_auto) return;
+  if (!ids?.length) return;
+  const s = state.project.settings;
   const set = new Set(ids);
-  const n = state.images.filter((i) => set.has(i.id) && i.has_blocks).length;
-  if (n) toast(t('blocks.import_hint', { n }), 'warn', 9000);
+  const added = state.images.filter((i) => set.has(i.id));
+  const nb = s.block_tag_auto ? 0 : added.filter((i) => i.has_blocks).length;
+  const nf = s.frame_tag_auto ? 0 : added.filter((i) => i.has_frame).length;
+  if (nb) toast(t('blocks.import_hint', { n: nb }), 'warn', 9000);
+  if (nf) toast(t('frames.import_hint', { n: nf }), 'warn', 9000);
+}
+
+/* ---------------------------------------------------------------- 邊框 */
+// 畫面周圍的邊框（上下 / 左右黑邊、任何顏色的色條）沒寫進 caption 會被 LoRA 學進去；開啟關鍵字後加在 caption 最後
+const FRAME_SIDES = ['top', 'bottom', 'left', 'right'];
+
+/** 卡片 / 編輯器上說明偵測到哪幾邊。 */
+function frameNote(img) {
+  const sides = FRAME_SIDES.filter((n) => img.frame?.sides?.[n] != null);
+  if (!sides.length) return t('frames.card_manual');
+  return t('frames.card_title', { sides: sides.map((n) => `${t(`frames.side_${n}`)} ${Math.round(img.frame.sides[n] * 100)}%`).join(' · ') });
+}
+
+// 打開專案時，還沒偵測過邊框的圖片（這個功能加入前匯入的）在背景偵測，不用手動按
+const frameScanning = new Set();
+async function autoScanFrames(pid) {
+  const n = state.images.filter((i) => i.frame == null).length;
+  if (!n || frameScanning.has(pid)) return;
+  frameScanning.add(pid);
+  const busy = toast(t('frames.auto_scanning', { n }), 'info', 600000);
+  try {
+    const r = await api(`/projects/${pid}/frames/scan`, { method: 'POST', body: {} });
+    if (state.project?.id !== pid || !$('#gallery')) return;  // 已經切到別的畫面
+    await reloadImages();
+    refreshEditor();
+    if (r.with_frame && !state.project.settings.frame_tag_auto) toast(t('frames.auto_scan_done', { n: r.with_frame }), 'warn', 9000);
+  } catch (e) { toast(e.message, 'err'); } finally { busy.remove(); frameScanning.delete(pid); }
+}
+
+function renderFramesButton() {
+  const btn = $('#btnFrames');
+  if (!btn) return;
+  const n = state.images.filter((i) => i.has_frame).length;
+  const applied = state.images.filter((i) => i.frame_tag_applied).length;
+  btn.classList.toggle('active', state.filter.frames);
+  btn.title = applied ? t('frames.status_on', { n: applied, tag: state.project.settings.frame_tag }) : t('frames.button_help');
+  btn.innerHTML = `▣ ${esc(t('frames.button'))}${applied ? ` <span class="badge ok">✓ ${esc(t('frames.button_on', { n: applied }))}</span>`
+    : n ? ` <span class="badge">${n}</span>` : ''} ▾`;
+}
+
+async function scanFrames(force) {
+  const busy = toast(t('frames.scanning'), 'info', 600000);
+  try {
+    const r = await api(`/projects/${state.project.id}/frames/scan`, { method: 'POST', body: { force } });
+    toast(t('frames.scan_done', { scanned: r.scanned, n: r.with_frame }), 'ok', 6000);
+    await reloadImages();
+  } catch (e) { toast(e.message, 'err'); } finally { busy.remove(); }
+}
+
+async function setFrameTagAuto(on) {
+  const s = state.project.settings;
+  state.project = await api(`/projects/${state.project.id}`, { method: 'PATCH', body: { settings: { frame_tag_auto: on } } });
+  renderProjectHead(); renderSide(); await reloadImages();
+  const n = state.images.filter((i) => i.has_frame).length;
+  toast(on ? t('frames.auto_on_done', { n, tag: s.frame_tag }) : t('frames.auto_off_done', { tag: s.frame_tag }), 'ok', 9000);
+}
+
+function framesMenu(anchor) {
+  const s = state.project.settings;
+  const withFrame = state.images.filter((i) => i.has_frame);
+  const n = withFrame.length;
+  const unscanned = state.images.filter((i) => i.frame == null).length;
+  const tag = s.frame_tag;
+  const applied = state.images.filter((i) => i.frame_tag_applied).length;
+  const status = applied ? { info: t('frames.status_on', { n: applied, tag }), cls: 'ok' }
+    : n ? { info: t('frames.status_off', { n }), cls: 'warn' } : null;
+  dropdown(anchor, [
+    ...(status ? [status, '-'] : []),
+    unscanned ? { label: t('frames.scan_n', { n: unscanned }), help: t('frames.scan_help'), onClick: () => scanFrames(false) }
+      : { label: t('frames.rescan'), help: t('frames.rescan_help'), onClick: () => scanFrames(true) },
+    '-',
+    { label: s.frame_tag_auto ? t('frames.auto_off', { tag }) : t('frames.auto_on', { tag, n }),
+      help: s.frame_tag_auto ? t('frames.auto_off_help') : t('frames.auto_on_help', { tag }),
+      onClick: () => setFrameTagAuto(!s.frame_tag_auto).catch((e) => toast(e.message, 'err')) },
+    { label: state.filter.frames ? t('frames.show_all') : t('frames.show_only', { n }), disabled: !n && !state.filter.frames,
+      onClick: () => { state.filter.frames = !state.filter.frames; renderGallery(); } },
+    { label: t('frames.select_all', { n }), help: t('frames.select_help'), disabled: !n, onClick: () => {
+      state.selected = new Set(withFrame.map((i) => i.id));
+      state.filter.frames = true;
+      renderGallery();
+    } },
+    { label: t('frames.delete_all', { n }), disabled: !n, onClick: async () => {
+      if (!await confirmBox(t('bulk.delete_confirm', { n }), { ok: t('common.delete'), danger: true })) return;
+      try {
+        await api(`/projects/${state.project.id}/images/delete`, { method: 'POST', body: { ids: withFrame.map((i) => i.id) } });
+        state.selected.clear(); state.filter.frames = false;
+        toast(t('bulk.deleted'), 'ok'); reloadImages();
+      } catch (e) { toast(e.message, 'err'); }
+    } },
+  ]);
 }
 
 /* ---------------------------------------------------------------- 上傳 / 匯入 */
@@ -1523,6 +1630,8 @@ const SETTINGS_SECTIONS = () => {
       { key: 'append_tags', type: 'text' },
       { key: 'block_tag_auto', type: 'check' },
       { key: 'block_tag', type: 'text', placeholder: 'white rectangle' },
+      { key: 'frame_tag_auto', type: 'check' },
+      { key: 'frame_tag', type: 'text', placeholder: 'border' },
       { key: 'include_rating', type: 'check' },
       { key: 'add_quality_tags', type: 'check' },
       { key: 'quality_tags', type: 'text' },
@@ -1917,14 +2026,19 @@ function openEditor(id) {
     if (cur.error) alerts.push(`<div class="alert warn">${esc(cur.error)}</div>`);
     $('#edAlerts', body).innerHTML = alerts.join('');
     const manual = cur.blocks?.override != null;
+    const frameManual = cur.frame?.override != null;
     $('#edMeta', body).innerHTML = `<b style="color:var(--text)">${esc(cur.original_name)}</b> · ${cur.width}×${cur.height}${cur.upscale
       ? ` <span class="badge up" title="${esc(upscaledNote(cur))}">${cur.upscale.scale === 1
         ? `✧ ${esc(t('upscale.editor_info_denoise', { noise: cur.upscale.noise }))}`
         : `⤢ ${esc(t('upscale.editor_info', { scale: cur.upscale.scale, w: cur.upscale.original.width, h: cur.upscale.original.height }))}`}</span>` : ''} ${ratingBadge(cur.rating)}
       <span class="badge"><span class="st ${cur.status}" style="width:8px;height:8px;border:0;border-radius:50%;display:inline-block"></span>${esc(statusName(cur.status))}</span>
       <button class="btn sm ${cur.has_blocks ? 'active' : ''}" id="edBlocks" title="${esc(t('blocks.ed_help'))}">▭ ${esc(t(cur.has_blocks ? 'blocks.ed_has' : 'blocks.ed_none'))}${manual ? ` · ${esc(t('blocks.ed_manual'))}` : ''}</button>
-      ${manual ? `<button class="btn sm ghost" id="edBlocksReset" title="${esc(t('blocks.ed_reset'))}">↺</button>` : ''}`;
+      ${manual ? `<button class="btn sm ghost" id="edBlocksReset" title="${esc(t('blocks.ed_reset'))}">↺</button>` : ''}
+      <button class="btn sm ${cur.has_frame ? 'active' : ''}" id="edFrame" title="${esc((cur.has_frame ? frameNote(cur) + '\n' : '') + t('frames.ed_help'))}">▣ ${esc(t(cur.has_frame ? 'frames.ed_has' : cur.frame == null ? 'frames.ed_unscanned' : 'frames.ed_none'))}${frameManual ? ` · ${esc(t('blocks.ed_manual'))}` : ''}</button>
+      ${frameManual ? `<button class="btn sm ghost" id="edFrameReset" title="${esc(t('frames.ed_reset'))}">↺</button>` : ''}`;
     $('#edBlocks', body).onclick = () => persist({ has_blocks: !cur.has_blocks });
+    $('#edFrame', body).onclick = () => persist({ has_frame: !cur.has_frame });
+    if (frameManual) $('#edFrameReset', body).onclick = () => persist({ clear_frame_override: true });
     $('#edRestore', body).hidden = !cur.upscale;
     if (manual) $('#edBlocksReset', body).onclick = () => persist({ clear_blocks_override: true });
   }
@@ -2486,7 +2600,7 @@ async function civitaiDialog({ focusRuns = false } = {}) {
   $('#cvShuffle', body).checked = hints.shuffle_caption;
   setv('#cvKeep', hints.keep_tokens);
   setv('#cvTrigger', s.trigger || '');
-  setv('#cvNeg', [profDefault.negative, s.block_tag_auto ? s.block_tag : ''].filter(Boolean).join(', '));
+  setv('#cvNeg', [profDefault.negative, s.block_tag_auto ? s.block_tag : '', s.frame_tag_auto ? s.frame_tag : ''].filter(Boolean).join(', '));
   $('#cvTe', body).onchange = syncDisabled;
   $('#cvShuffle', body).onchange = syncDisabled;
   $('#cvType', body).value = profDefault.type;
@@ -4146,7 +4260,7 @@ const MCP_TOOLS = [
   'list_profiles', 'get_tagging_guide', 'quick_tag_image', 'list_projects', 'create_project', 'update_project_settings',
   'get_project', 'add_images_from_urls', 'list_server_import_folders', 'import_server_folder', 'start_tagging',
   'tag_with_claude_or_codex', 'refine_captions', 'get_job_status', 'list_captions', 'get_image', 'update_image_caption',
-  'detect_white_blocks', 'upscale_images', 'restore_upscaled_images', 'bulk_edit_tags', 'get_tag_stats', 'export_dataset',
+  'detect_white_blocks', 'detect_frames', 'upscale_images', 'restore_upscaled_images', 'bulk_edit_tags', 'get_tag_stats', 'export_dataset',
   'get_civitai_training_types', 'prepare_civitai_training', 'get_civitai_preparation', 'submit_civitai_training',
   'get_local_training_info', 'get_training_project_for_tag_project', 'start_local_training', 'get_local_training',
   'stop_local_training', 'get_civitai_training', 'list_active_civitai_trainings', 'import_lora_to_a1111',

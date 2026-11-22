@@ -134,6 +134,24 @@ If you covered other people with white rectangles so that only one person is lef
 - How it works: it looks for almost pure white (RGB ≥ 248) rectangles covering at least 4% of the image; textured white walls and blown-out windows are usually not detected.
 - API: `POST /api/projects/{id}/blocks/scan`; MCP: `detect_white_blocks`; settings `block_tag_auto` / `block_tag`.
 
+## Frames (bars and borders around the picture)
+
+A frame around the picture is learned into the LoRA when the caption does not name it, and then it shows up when you generate. This covers letterbox bars at the top and bottom, pillarbox bars at the sides, and borders of any color, including white.
+
+- **Detection**: runs automatically on import. Images imported before this feature are checked in the background when you open the project; you can also run "▣ Frames" → "Detect frames" in the gallery toolbar. Images with a frame show ▣ in the top-right corner of their card; hover it to see which sides have a frame and how thick each one is.
+- **What it finds**: frames of any color, on one side, top and bottom, left and right, two adjacent sides (an L shape), or all four sides. It also finds stylized shots where the character overlaps the top or bottom bars, even when most of a bar is covered.
+- **One-click keyword**: use the same menu, or Settings → Tag format / rating → "Add a keyword to images with a frame". The default keyword is `border`. You can change it, for example to `letterboxed`, and separate several keywords with commas. As with white blocks, the keyword is added when the caption is built, so re-tagging does not remove it. After training, put the keyword in the negative prompt.
+- **Find, act on, and fix them**: this works the same as for white blocks. The menu can show only, select, or delete the images with a frame. When detection is wrong, use "▣ Has frame / No frame" at the top of the editor, and ↺ to go back to the detected value.
+- When training on Civitai or locally, the keyword is removed from the sample prompts and added to the sample negative prompt. Upscaling or restoring an image does not change the result.
+- **Frames are not cropped automatically**: in stylized shots the character often overlaps the bars, so cropping would cut off hair or body.
+- **Not counted as frames**:
+  - White bars that are white blocks (covering other people) at the edge: these count as white blocks.
+  - 1 px lines: common at the edges of video frames and around card art.
+  - Walls or doors in the scene: these have gradients or texture, or differ in color between the left and right sides.
+- **May be missed**: bars with film grain, and bars that are covered too much. You can mark these manually.
+- How it works: on each side it looks for a bar that starts at the edge, has one color, and ends in a straight line. A bar on one side alone must be perfectly flat. Bars in pairs (top and bottom, left and right, or two adjacent sides) must be the same color.
+- API: `POST /api/projects/{id}/frames/scan`; MCP: `detect_frames`; settings `frame_tag_auto` / `frame_tag`.
+
 ## Upscaling and denoising (waifu2x)
 
 Trainers enlarge images whose short side is below the training resolution (about 1024 px for SDXL / Illustrious) with a plain resize. That blurs them, and the LoRA learns the blur. JPEG compression noise is learned too. The "⤢ Upscale / denoise" button in the gallery toolbar fixes both with waifu2x; pick "Upscale low-resolution images" or "Denoise only (keep the size)" at the top of the dialog. The number on the button is how many images are below the upscale threshold; processed images show ⤢2x / ⤢4x or ✧ denoised on their card.
@@ -141,7 +159,7 @@ Trainers enlarge images whose short side is below the training resolution (about
 - **Which images**: upscaling picks every image not processed yet whose short side is below 1024 px (you can change the threshold). Denoising picks every JPEG / lossy WebP not processed yet, whatever its size, or with "All images not processed yet (including PNG)" the PNGs too: saving as PNG adds no noise, but a PNG can still carry noise from video compression or an earlier JPEG. To pick images yourself, select them and use the button in the bulk bar, or "Upscale…" in the editor. Images with a short side below 384 px are marked "too small": upscaling cannot bring their detail back, so removing them is usually better.
 - **Options**: model `art` (illustrations / anime, recommended), `art_scan` (scans with halftone or paper texture) or `photo`. When upscaling, noise reduction "Auto" uses level 1 for JPEG and lossy WebP and none otherwise, and scale "Auto" uses 2x, or 4x when 2x still stays below the threshold. When only denoising, level 1 suits ordinary JPEGs; levels 2–3 are for clearly blocky images and also smooth away fine lines and textures.
 - **Originals are kept**: the result is saved as PNG and the original goes to `data/projects/<id>/originals/`. "Restore original" (editor or bulk bar) or "Restore all originals" (in the dialog) puts it back. Upscaling again always starts from the original, and importing the original again is recognized as a duplicate.
-- Tags do not need to be redone (WD14 looks at a 448 px copy anyway). White blocks are re-detected; manual marks are kept. The upscaled file has a new content hash, so the next Civitai training uploads the new version.
+- Tags do not need to be redone (WD14 looks at a 448 px copy anyway). White blocks are re-detected and manual marks are kept; frame results stay the same. The upscaled file has a new content hash, so the next Civitai training uploads the new version.
 - **Models**: the waifu2x `swin_unet` ONNX models from [nunif](https://github.com/nagadomi/nunif) (by nagadomi, MIT). On first use, only the models a job needs are read straight out of the release zip (about 17–19 MB each) into the `models` volume. They run on the same onnxruntime as WD14, so no PyTorch or Vulkan is needed.
 - **Speed and VRAM**: measured on an RTX 5090, 960×540 → 1920×1080 takes about 0.3 s per image; on CPU it takes about 6–9 s. Each loaded model uses about 0.6–0.8 GB of VRAM, plus about 0.5 GB for CUDA itself, and everything is freed when the job ends. Upscaling and tagging jobs run one after the other, never at the same time.
 - API: `POST /api/projects/{id}/upscale` (`"scale": 1` = denoise only), `POST /api/projects/{id}/upscale/restore`; MCP: `upscale_images`, `restore_upscaled_images`.
@@ -400,7 +418,7 @@ claude mcp add --transport http lora-tag-studio http://localhost:7870/mcp
 |---|---|
 | Base models and quick tagging | `list_profiles`, `get_tagging_guide`, `quick_tag_image` |
 | Projects and import | `list_projects`, `create_project`, `get_project`, `update_project_settings`, `add_images_from_urls`, `list_server_import_folders`, `import_server_folder` |
-| Tagging and editing | `start_tagging`, `get_job_status`, `list_captions`, `get_image`, `update_image_caption`, `bulk_edit_tags`, `get_tag_stats`, `detect_white_blocks`, `tag_with_claude_or_codex`, `refine_captions` |
+| Tagging and editing | `start_tagging`, `get_job_status`, `list_captions`, `get_image`, `update_image_caption`, `bulk_edit_tags`, `get_tag_stats`, `detect_white_blocks`, `detect_frames`, `tag_with_claude_or_codex`, `refine_captions` |
 | Upscaling | `upscale_images`, `restore_upscaled_images` |
 | Export | `export_dataset` |
 | Civitai training | `get_civitai_training_types`, `prepare_civitai_training`, `get_civitai_preparation`, `submit_civitai_training`, `get_civitai_training`, `list_active_civitai_trainings`, `import_lora_to_a1111` |
@@ -500,6 +518,7 @@ app/
     refine.py        Correcting existing tags and captions with Claude / Codex
     postprocess.py   Thresholds, ordering, pruning groups, blacklist, caption assembly
     blocks.py        Detection of white masking blocks
+    frames.py        Detection of frames (letterbox / pillarbox bars, borders)
 web/                 Web UI (plain HTML / CSS / JS, no build step)
 docker/
   joycaption.Dockerfile  vLLM image for JoyCaption

@@ -134,6 +134,24 @@ docker compose --profile vlm --profile joycaption down
 - 偵測方式：找出幾乎純白（RGB ≥ 248）、面積至少 4% 的矩形；有紋理的白牆、過曝窗戶通常不會被當成色塊。
 - API：`POST /api/projects/{id}/blocks/scan`；MCP：`detect_white_blocks`；設定 `block_tag_auto` / `block_tag`。
 
+## 邊框（畫面周圍的黑邊、色條）
+
+畫面周圍的邊框（上下黑邊、左右黑邊、任何顏色的色條或白框）沒寫進 caption 時，會被學進 LoRA，生成時也會畫出邊框。
+
+- **偵測**：匯入時會自動偵測。這個功能加入前匯入的圖片，會在打開專案時自動在背景偵測；也可以用圖庫工具列的「▣ 邊框」→「偵測邊框」手動偵測。有邊框的圖片，卡片右上角會顯示 ▣；滑鼠移上去會列出是哪幾邊、各佔畫面多少。
+- **偵測得到的框**：任何顏色都可以。只有一邊、上下、左右、L 形或四邊都有，都偵測得到。角色疊在上下色條上的特效畫面也算，色條被蓋住一大半也偵測得到。
+- **一鍵加入關鍵字**：用同一個選單，或到設定 →「標籤格式 / 分級」開啟「有邊框的圖片加上關鍵字」。關鍵字預設是 `border`，可以改成例如 `letterboxed`，多個用逗號分隔。和白色色塊一樣，關鍵字是在組 caption 時加上的，所以重新標註也不會消失。訓練完成後，生成時把關鍵字放進負面提示。
+- **找出、批次處理、修正誤判**：和白色色塊相同。選單可以只顯示、選取或刪除有邊框的圖片。偵測錯誤時，用編輯器上方的「▣ 有邊框／沒有邊框」手動標記，按 ↺ 改回偵測結果。
+- 送 Civitai 或本機訓練時，範例提示會拿掉這個關鍵字，並把它加進範例的負面提示。放大或還原圖片不會改變偵測結果。
+- **不會自動裁掉邊框**：特效畫面的角色常常疊在色條上，直接裁掉會切到頭髮或身體。
+- **不算邊框的情況**：
+  - 貼在邊緣的白色色塊（遮住其他人的白色矩形）：歸在白色色塊。
+  - 1 px 的細線：影片邊緣和卡面外框常有。
+  - 場景裡的牆或門：有漸層、紋理，或左右顏色不同。
+- **可能偵測不到**：有雜訊顆粒的色條、被遮住太多的色條。這些可以手動標記。
+- 偵測方式：每一邊各找一條從邊緣開始、顏色一致、內緣是直線的色條。只有一條時，色條要完全平；成對的色條（上下、左右或相鄰兩邊）要是同一個顏色。
+- API：`POST /api/projects/{id}/frames/scan`；MCP：`detect_frames`；設定 `frame_tag_auto` / `frame_tag`。
+
 ## 放大與降噪（waifu2x）
 
 短邊低於訓練解析度（SDXL / Illustrious 約 1024 px）的圖，訓練時會被一般演算法放大而變糊，LoRA 會把模糊學進去；JPEG 的壓縮雜訊也一樣會被學進去。圖庫工具列的「⤢ 放大 / 降噪」用 waifu2x 處理這兩種情況，對話框最上面選「放大低解析圖」或「只降噪（不改尺寸）」。按鈕上的數字是低於放大門檻的張數；處理過的圖，卡片右上角會顯示 ⤢2x / ⤢4x 或 ✧ 降噪。
@@ -141,7 +159,7 @@ docker compose --profile vlm --profile joycaption down
 - **處理哪些圖**：放大是短邊低於 1024 px（可調整）、還沒處理過的圖；只降噪是還沒處理過的 JPEG / 有損 WebP，不論大小；選「所有還沒處理過的圖（含 PNG）」會連 PNG 一起處理。PNG 存檔本身不產生雜訊，但內容可能帶著影片壓縮或之前 JPEG 留下的雜訊。要自己挑，就選取圖片後按批次列的按鈕，或在編輯器按「放大…」。短邊不到 384 px 的圖會標示「太小」，放大也救不回細節，通常直接刪除比較好。
 - **選項**：模型 `art`（插畫 / 動漫，建議）、`art_scan`（有網點、紙紋的掃描圖）、`photo`（照片）。放大時，降噪「自動」只對 JPEG 和有損 WebP 用 1 級，其他不降噪；倍率「自動」用 2x，2x 還不到門檻才用 4x。只降噪時，一般 JPEG 用 1 級就夠；2–3 級只用在方塊雜訊明顯的圖，太強會連細線和紋理一起抹平。
 - **原圖會保留**：結果存成 PNG，原圖移到 `data/projects/<id>/originals/`。編輯器或批次列的「還原原圖」、對話框裡的「全部還原原圖」可以換回去。重新放大一律從原圖開始；再次匯入原圖會被當成重複的圖片。
-- 標籤不必重跑（WD14 本來就把圖縮到 448 px 判讀）。白色色塊會重新偵測，手動標記會保留。放大後的檔案內容雜湊不同，下次送 Civitai 訓練會上傳新的版本。
+- 標籤不必重跑（WD14 本來就把圖縮到 448 px 判讀）。白色色塊會重新偵測，手動標記會保留；邊框的偵測結果不變。放大後的檔案內容雜湊不同，下次送 Civitai 訓練會上傳新的版本。
 - **模型**：[nunif](https://github.com/nagadomi/nunif) 的 waifu2x `swin_unet` ONNX 模型（作者 nagadomi，MIT 授權）。第一次使用時，只從 release 的 zip 裡讀出這次需要的模型（每個約 17–19 MB），存到 `models` volume。和 WD14 共用 onnxruntime，不需要 PyTorch 或 Vulkan。
 - **速度與 VRAM**：在 RTX 5090 上實測，960×540 → 1920×1080 每張約 0.3 秒；CPU 約 6–9 秒。每個載入的模型約占 0.6–0.8 GB VRAM，另加 CUDA 本身約 0.5 GB，工作結束時全部自動釋放。放大和標註工作會輪流執行，不會同時跑。
 - API：`POST /api/projects/{id}/upscale`（`"scale": 1` = 只降噪）、`POST /api/projects/{id}/upscale/restore`；MCP：`upscale_images`、`restore_upscaled_images`。
@@ -408,7 +426,7 @@ claude mcp add --transport http lora-tag-studio http://localhost:7870/mcp
 |---|---|
 | 底模與快速標註 | `list_profiles`、`get_tagging_guide`、`quick_tag_image` |
 | 專案與匯入 | `list_projects`、`create_project`、`get_project`、`update_project_settings`、`add_images_from_urls`、`list_server_import_folders`、`import_server_folder` |
-| 標註與編輯 | `start_tagging`、`get_job_status`、`list_captions`、`get_image`、`update_image_caption`、`bulk_edit_tags`、`get_tag_stats`、`detect_white_blocks`、`tag_with_claude_or_codex`、`refine_captions` |
+| 標註與編輯 | `start_tagging`、`get_job_status`、`list_captions`、`get_image`、`update_image_caption`、`bulk_edit_tags`、`get_tag_stats`、`detect_white_blocks`、`detect_frames`、`tag_with_claude_or_codex`、`refine_captions` |
 | 放大 | `upscale_images`、`restore_upscaled_images` |
 | 匯出 | `export_dataset` |
 | Civitai 訓練 | `get_civitai_training_types`、`prepare_civitai_training`、`get_civitai_preparation`、`submit_civitai_training`、`get_civitai_training`、`list_active_civitai_trainings`、`import_lora_to_a1111` |
@@ -506,6 +524,7 @@ app/
     refine.py        用 Claude / Codex 修正既有的標籤與自然語句
     postprocess.py   門檻、排序、修剪群組、黑名單、caption 組合
     blocks.py        白色色塊（遮擋用的白色矩形）偵測
+    frames.py        邊框（上下 / 左右黑邊、色條）偵測
 web/                 WebUI（純 HTML/CSS/JS，無需建置）
 docker/
   joycaption.Dockerfile  JoyCaption 用的 vLLM 映像檔

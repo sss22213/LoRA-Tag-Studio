@@ -61,6 +61,9 @@ class ImageUpdate(BaseModel):
     has_blocks: bool | None = Field(None, description="Manually mark whether the image has white blocks (overrides "
                                                       "detection)")
     clear_blocks_override: bool = Field(False, description="Go back to the detection result")
+    has_frame: bool | None = Field(None, description="Manually mark whether the image has a frame (borders / "
+                                                     "letterbox bars around the picture; overrides detection)")
+    clear_frame_override: bool = Field(False, description="Go back to the frame detection result")
 
 
 class BlockScanRequest(BaseModel):
@@ -586,7 +589,8 @@ def image_thumb(iid: str) -> FileResponse:
 @router.patch("/projects/{pid}/images/{iid}", operation_id="update_image_caption",
               summary="Replace an image's tags and/or natural-language caption")
 def update_image(pid: str, iid: str, body: ImageUpdate) -> dict[str, Any]:
-    return services.update_image(pid, iid, body.tags, body.nl_caption, body.has_blocks, body.clear_blocks_override)
+    return services.update_image(pid, iid, body.tags, body.nl_caption, body.has_blocks, body.clear_blocks_override,
+                                 body.has_frame, body.clear_frame_override)
 
 
 @router.post("/projects/{pid}/blocks/scan", operation_id="detect_white_blocks",
@@ -594,6 +598,17 @@ def update_image(pid: str, iid: str, body: ImageUpdate) -> dict[str, Any]:
                      "blocks get the project's block_tag at the end of the caption when block_tag_auto is on")
 def scan_blocks(pid: str, body: BlockScanRequest) -> dict[str, Any]:
     return services.scan_blocks(pid, body.force)
+
+
+@router.post("/projects/{pid}/frames/scan", operation_id="detect_frames",
+             summary="Detect frames around the picture (letterbox / pillarbox bars or borders of any color, also "
+                     "when a character overlaps them) in the project's images. Images with a frame get the "
+                     "project's frame_tag at the end of the caption when frame_tag_auto is on",
+             description="Returns per scan {scanned, total, with_frame, ids, unscanned}; each image's frame = "
+                         "{sides: {top|bottom|left|right: thickness 0–1}, colors: {side: '#rrggbb'}, override}. "
+                         "White bars that are white blocks (covering other people) are left to detect_white_blocks.")
+def scan_frames(pid: str, body: BlockScanRequest) -> dict[str, Any]:
+    return services.scan_frames(pid, body.force)
 
 
 @router.post("/projects/{pid}/images/delete", operation_id="delete_images")
@@ -638,7 +653,7 @@ def refine_captions(pid: str, body: RefineRequest) -> dict[str, Any]:
              description="Uses nunif's swin_unet waifu2x ONNX models (downloaded on first use, ~17–19 MB each) on "
                          "the same GPU / CPU as WD14. Results are saved as PNG; the original is backed up and can be "
                          "restored with POST /upscale/restore. Re-upscaling always starts from the original. Tags "
-                         "do not need to be redone; white blocks are re-detected (manual marks are kept).")
+                         "do not need to be redone; white blocks are re-detected (manual marks are kept), frames are kept.")
 def upscale(pid: str, body: UpscaleRequest | None = None) -> dict[str, Any]:
     b = body or UpscaleRequest()
     return services.start_upscale(pid, ids=b.ids, min_side=b.min_side, style=b.style, noise=b.noise, scale=b.scale)

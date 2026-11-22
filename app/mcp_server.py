@@ -246,6 +246,16 @@ def detect_white_blocks(project_id: str, force: bool = False) -> dict[str, Any]:
 
 
 @_tool
+def detect_frames(project_id: str, force: bool = False) -> dict[str, Any]:
+    """Find images with a frame around the picture: letterbox / pillarbox bars or borders of any color on one or
+    more sides, also when the character overlaps the bars. Newly imported images are detected automatically; this
+    scans images not checked yet (force=True re-checks all). Returns the ids with a frame. To keep frames out of the
+    trained LoRA, turn on update_project_settings(settings={"frame_tag_auto": true}) (keyword: settings.frame_tag,
+    default "border") and put that keyword in the negative prompt when generating, or remove those images."""
+    return services.scan_frames(project_id, force)
+
+
+@_tool
 def upscale_images(project_id: str, image_ids: list[str] | None = None, min_side: int = 1024, style: str = "art",
                    noise: str = "auto", scale: str = "auto") -> dict[str, Any]:
     """Upscale low-resolution images with waifu2x so the trainer does not blur them, or with scale="1" only remove

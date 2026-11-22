@@ -10,6 +10,7 @@ from .i18n import t
 from .profiles import default_settings, normalize_settings
 from .tagging import vlm
 from .tagging.blocks import has_blocks
+from .tagging.frames import has_frame
 from .tagging.postprocess import (build_caption, count_tokens_estimate, select_tags, split_tags, top_rating,
                                   vlm_tag_groups)
 from .tagging.wd14 import get_tagger
@@ -91,12 +92,22 @@ def caption_for(img: dict[str, Any], s: dict[str, Any]) -> str:
     vlm = vlm_tag_groups(raw, s)
     chars = [n for n, _ in raw.get("character", [])] + vlm["character"] + vlm["copyright"] + vlm["artist"]
     return build_caption(s, img.get("tags") or [], img.get("nl_caption") or "", img.get("rating"), chars,
-                         block_tags(img, s))
+                         extra_tags(img, s))
 
 
 def block_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:
     """有白色色塊、且專案開啟「自動加入色塊關鍵字」時要加的標籤。"""
     return split_tags(s.get("block_tag")) if s.get("block_tag_auto") and has_blocks(img.get("blocks")) else []
+
+
+def frame_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:
+    """有邊框、且專案開啟「自動加入邊框關鍵字」時要加的標籤。"""
+    return split_tags(s.get("frame_tag")) if s.get("frame_tag_auto") and has_frame(img.get("frame")) else []
+
+
+def extra_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:
+    """加在 caption 最後的關鍵字：白色色塊、邊框。"""
+    return block_tags(img, s) + frame_tags(img, s)
 
 
 def quick_tag(im: Image.Image, profile: str = "illustrious", lora_type: str = "character",

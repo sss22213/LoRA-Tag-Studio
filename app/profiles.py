@@ -55,6 +55,8 @@ BASE_SETTINGS: dict[str, Any] = {
     "append_tags": "",  # 固定加在最後的標籤
     "block_tag": "white rectangle",  # 有白色色塊的圖片自動加上的關鍵字（生成時放進負面提示）
     "block_tag_auto": False,
+    "frame_tag": "border",  # 有邊框（上下 / 左右黑邊、色條）的圖片自動加上的關鍵字（生成時放進負面提示）
+    "frame_tag_auto": False,
     "add_quality_tags": False,
     "quality_tags": "",
     "underscore_to_space": True,
@@ -323,9 +325,10 @@ def normalize_settings(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(s["prune_groups"], list):
         s["prune_groups"] = [g.strip() for g in str(s["prune_groups"]).split(",") if g.strip()]
     for k in ("use_wd14", "use_vlm", "include_character_tags", "include_rating", "add_quality_tags",
-              "underscore_to_space", "escape_parentheses", "vlm_nsfw", "vlm_artist_tags", "block_tag_auto"):
+              "underscore_to_space", "escape_parentheses", "vlm_nsfw", "vlm_artist_tags", "block_tag_auto", "frame_tag_auto"):
         s[k] = bool(s[k])
-    s["block_tag"] = ", ".join(x.strip() for x in str(s["block_tag"]).split(",") if x.strip()) or BASE_SETTINGS["block_tag"]
+    for k in ("block_tag", "frame_tag"):
+        s[k] = ", ".join(x.strip() for x in str(s[k]).split(",") if x.strip()) or BASE_SETTINGS[k]
     s["trigger"] = str(s["trigger"]).strip()
     return s
 

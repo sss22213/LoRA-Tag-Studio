@@ -17,6 +17,7 @@ from . import db
 from .config import settings
 from .i18n import t
 from .tagging.blocks import detect_white_blocks
+from .tagging.frames import detect_frame
 from .tagging.postprocess import canon, split_tags
 
 log = logging.getLogger(__name__)
@@ -126,11 +127,17 @@ def save_image_bytes(
     except Exception:  # noqa: BLE001 — 偵測失敗不影響匯入，之後可再手動偵測
         log.exception("白色色塊偵測失敗：%s", original_name)
         blocks = None
+    try:
+        frame = detect_frame(final, (blocks or {}).get("rects", []))
+    except Exception:  # noqa: BLE001
+        log.exception("邊框偵測失敗：%s", original_name)
+        frame = None
 
     tags, nl = parse_caption_file(caption_text, trigger) if caption_text else ([], "")
     rec = db.add_image(
         pid, id=iid, filename=f"{iid}{ext}", original_name=base_name(original_name), rel_path=rel_path,
         width=final.width, height=final.height, size=len(data), sha1=sha1, tags=tags, nl_caption=nl, blocks=blocks,
+        frame=frame,
     )
     return rec, None
 
