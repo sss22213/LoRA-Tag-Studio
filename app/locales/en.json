@@ -821,6 +821,7 @@
       "card_applied": "Frame — “{tag}” is added to the caption",
       "head_badge": "▣ {tag} · {n} images",
       "card_manual": "Marked as framed manually",
+      "card_kind": "card frame (rounded corners)",
       "side_top": "top",
       "side_bottom": "bottom",
       "side_left": "left",

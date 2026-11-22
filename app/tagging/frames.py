@@ -8,7 +8,9 @@
   場景裡兩側的門框、上方的暗處和下方的桌面顏色多少有差，所以不會成對。
 - 左右的色條很少被角色蓋住，兩側卻常常是同色的牆或門，所以左右成對要求比上下嚴格。
 - 貼在邊緣的白色色塊（遮住其他人的白色矩形）交給 blocks.py，不算邊框。
-- 1 px 的細線（影片邊緣常有、卡面外框）不算：對訓練沒有影響，也很難和場景的線條分開。
+- 卡面外框（遊戲卡面的細外框 + 圓角）另外判斷（_card）：四邊最外 1–3 行有一條顏色接近一致的細線，
+  和往內 3 px 的畫面逐點不同色，而且角落外側是一塊不是線的顏色的區域（圓角）；或四個圓角是透明的。
+  影片邊緣的 1 px 細線是直角，角落就是線的顏色，所以不算。
 """
 from __future__ import annotations
 
@@ -25,6 +27,9 @@ FLAT = 4.5  # 色條的平坦度上限：和色條中位數的平均差距
 TIGHT = 3  # 和色條中位數相差這個值以內算「完全同色」
 SIDES = ("top", "bottom", "left", "right")
 OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
+CARD_ROWS = 3  # 卡面的細線在最外 1–3 行（卡面比畫布小一兩 px 時線會往內一點）
+CARD_CORNER = 0.006  # 圓角外側檢查的方塊大小（短邊的比例，至少 3 px）
+CARD_ENDS = {"top": ("tl", "tr"), "bottom": ("bl", "br"), "left": ("tl", "bl"), "right": ("tr", "br")}
 
 
 def _strips(a: np.ndarray) -> dict[str, np.ndarray]:
@@ -137,12 +142,13 @@ def _pick_sides(bands: dict[str, dict[str, Any]], dims: dict[str, int]) -> dict[
 
 
 def detect_frame(im: Image.Image, block_rects: Iterable[Iterable[float]] = ()) -> dict[str, Any]:
-    """回傳 {"sides": {邊: 厚度（0–1 比例）}, "colors": {邊: "#rrggbb"}}；沒有邊框時 sides 是空的。
-    block_rects：這張圖的白色色塊（blocks.py 的 rects），和它重疊的白色色條不算邊框。"""
-    im = im.convert("RGB")
+    """回傳 {"sides": {邊: 厚度（0–1 比例）}, "colors": {邊: "#rrggbb"}}，卡面外框再加上 "card": True；
+    沒有邊框時 sides 是空的。block_rects：這張圖的白色色塊（blocks.py 的 rects），和它重疊的白色色條不算邊框。"""
     w, h = im.size
     if min(w, h) < 16:
         return {"sides": {}, "colors": {}}
+    card = _card(im)  # 原始解析度、保留透明度
+    im = im.convert("RGB")
     k = min(1.0, MAX_SIDE / max(w, h))
     if k < 1:
         im = im.resize((max(1, round(w * k)), max(1, round(h * k))), Image.BOX)
@@ -165,8 +171,98 @@ def detect_frame(im: Image.Image, block_rects: Iterable[Iterable[float]] = ()) -
         for n, b in _pick_sides(bands, dims).items():
             if n not in found or b["straight"] > found[n]["straight"]:
                 found[n] = b
-    return {"sides": {n: round(found[n]["t"] / dims[n], 3) for n in SIDES if n in found},
-            "colors": {n: "#%02x%02x%02x" % tuple(int(v) for v in found[n]["color"]) for n in SIDES if n in found}}
+    sides = {n: round(found[n]["t"] / dims[n], 3) for n in SIDES if n in found}
+    colors = {n: "#%02x%02x%02x" % tuple(int(v) for v in found[n]["color"]) for n in SIDES if n in found}
+    out: dict[str, Any] = {"sides": sides, "colors": colors}
+    if card:  # 色條（例如卡面兩側的色條）優先，其他邊用卡面的細線
+        for n in SIDES:
+            if n in card["sides"] and n not in sides:
+                sides[n], colors[n] = card["sides"][n], card["colors"][n]
+        out = {"sides": {n: sides[n] for n in SIDES if n in sides}, "colors": {n: colors[n] for n in SIDES if n in colors}, "card": True}
+    return out
+
+
+def _smooth(x: np.ndarray, k: int) -> np.ndarray:
+    """沿著線的移動平均（容許金色外框慢慢變化的漸層）。x：(長度, 3)。"""
+    pad = np.pad(x.astype(float), ((k, k), (0, 0)), mode="edge")
+    cs = np.vstack([np.zeros((1, 3)), np.cumsum(pad, axis=0)])
+    return (cs[2 * k + 1:] - cs[:-2 * k - 1]) / (2 * k + 1)
+
+
+def _card_line(s: np.ndarray) -> dict[str, Any]:
+    """一邊的最外幾行裡最像「卡面細線」的一行。s：(深度, 長度, 3)，第 0 行是最外側。"""
+    n = s.shape[1]
+    mid = slice(int(0.06 * n), int(0.94 * n))  # 兩端是圓角，不看
+    k = max(4, int(0.015 * n))
+    best: dict[str, Any] = {}
+    for r in range(CARD_ROWS):
+        line = s[r, mid]
+        med = np.median(line, axis=0)
+        same = float((np.abs(line - med).max(axis=1) <= 40).mean())  # 整條接近同一個顏色（容許漸層）
+        smooth = float((np.abs(line - _smooth(line, k)).max(axis=1) <= 14).mean())  # 局部平滑
+        inner = float((np.abs(s[r + 3, mid] - line).max(axis=1) > 30).mean())  # 和往內 3 px 的畫面逐點不同色
+        score = min(same, smooth, inner)
+        if not best or score > best["score"]:
+            best = {"r": r, "score": score, "color": med, "ok": same >= 0.85 and smooth >= 0.85 and inner >= 0.6,
+                    "near": (np.median(s[r, int(0.04 * n):int(0.08 * n)], axis=0),
+                             np.median(s[r, int(0.92 * n):int(0.96 * n)], axis=0))}
+    return best
+
+
+def _card(im: Image.Image) -> dict[str, Any] | None:
+    """卡面外框（細外框 + 圓角，或透明圓角）：回傳 {"sides", "colors"}，不是卡面時回傳 None。用原始解析度，只讀四邊。"""
+    w, h = im.size
+    if min(w, h) < 64:
+        return None
+    m = max(3, round(CARD_CORNER * min(w, h)))
+    depth = max(CARD_ROWS + 3, m)
+    has_alpha = "A" in im.getbands() or "transparency" in im.info
+    boxes = {"top": (0, 0, w, depth), "bottom": (0, h - depth, w, h), "left": (0, 0, depth, h), "right": (w - depth, 0, w, h)}
+    rgb: dict[str, np.ndarray] = {}
+    alpha: dict[str, np.ndarray] = {}
+    for n, box in boxes.items():
+        crop = im.crop(box).convert("RGBA")
+        a = np.asarray(crop, dtype=np.int16)
+        if n == "bottom":
+            a = a[::-1]
+        elif n == "left":
+            a = a.transpose(1, 0, 2)
+        elif n == "right":
+            a = a[:, ::-1].transpose(1, 0, 2)
+        rgb[n], alpha[n] = a[..., :3], a[..., 3]
+    lines = {n: _card_line(rgb[n]) for n in SIDES}
+    # 角落外側的方塊（從上下兩條帶狀區域取）
+    patches = {"tl": ("top", slice(0, m)), "tr": ("top", slice(w - m, w)), "bl": ("bottom", slice(0, m)), "br": ("bottom", slice(w - m, w))}
+    near = {"tl": lines["top"]["near"][0], "tr": lines["top"]["near"][1], "bl": lines["bottom"]["near"][0], "br": lines["bottom"]["near"][1]}
+    center_opaque = has_alpha and im.crop((w // 2, h // 2, w // 2 + 1, h // 2 + 1)).convert("RGBA").getpixel((0, 0))[3] > 200
+    rounded: dict[str, bool] = {}
+    clear: dict[str, bool] = {}
+    for c, (n, xs) in patches.items():
+        patch = rgb[n][:m, xs].reshape(-1, 3)
+        pm = np.median(patch, axis=0)
+        # 圓角：角落外側是一塊顏色一致、不是線的顏色的區域（影片的細線在角落只有一兩個像素不同）
+        rounded[c] = bool((np.abs(patch - pm).max(axis=1) <= 20).mean() >= 0.9 and np.abs(pm - near[c]).max() > 25)
+        clear[c] = bool(center_opaque and (alpha[n][:m, xs] < 128).mean() >= 0.5)
+        rounded[c] = rounded[c] or clear[c]
+    ok = [n for n in SIDES if lines[n]["ok"]]
+    cols = [lines[n]["color"] for n in ok]
+    same = bool(cols) and all(np.abs(c - cols[0]).max() <= 50 for c in cols)
+    card_sides: list[str] = []
+    if all(clear.values()) and has_alpha:
+        a_full = np.asarray((im if im.mode == "RGBA" else im.convert("RGBA")).getchannel("A"))
+        if (a_full < 128).mean() < 0.05:  # 透明的只有圓角（不是去背的圖）
+            card_sides = list(SIDES)
+    if not card_sides and same and len(ok) == 4 and sum(rounded.values()) >= 3:
+        card_sides = list(SIDES)
+    if not card_sides and same and len(ok) == 3:  # 被裁掉一邊的卡面：缺的那一邊的對邊兩個角是圓的
+        missing = next(n for n in SIDES if n not in ok)
+        if all(rounded[c] for c in CARD_ENDS[OPPOSITE[missing]]):
+            card_sides = ok
+    if not card_sides:
+        return None
+    dims = {"top": h, "bottom": h, "left": w, "right": w}
+    return {"sides": {n: round((lines[n]["r"] + 2) / dims[n], 4) for n in card_sides},
+            "colors": {n: "#%02x%02x%02x" % tuple(int(v) for v in lines[n]["color"]) for n in card_sides}}
 
 
 def has_frame(frame: dict[str, Any] | None) -> bool:

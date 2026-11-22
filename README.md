@@ -134,23 +134,24 @@ If you covered other people with white rectangles so that only one person is lef
 - How it works: it looks for almost pure white (RGB ≥ 248) rectangles covering at least 4% of the image; textured white walls and blown-out windows are usually not detected.
 - API: `POST /api/projects/{id}/blocks/scan`; MCP: `detect_white_blocks`; settings `block_tag_auto` / `block_tag`.
 
-## Frames (bars and borders around the picture)
+## Frames (bars, borders and card frames around the picture)
 
-A frame around the picture is learned into the LoRA when the caption does not name it, and then it shows up when you generate. This covers letterbox bars at the top and bottom, pillarbox bars at the sides, and borders of any color, including white.
+A frame around the picture is learned into the LoRA when the caption does not name it, and then it shows up when you generate. This covers letterbox bars at the top and bottom, pillarbox bars at the sides, borders of any color (including white), and the thin outline with rounded corners around game card art.
 
-- **Detection**: runs automatically on import. Images imported before this feature are checked in the background when you open the project; you can also run "▣ Frames" → "Detect frames" in the gallery toolbar. Images with a frame show ▣ in the top-right corner of their card; hover it to see which sides have a frame and how thick each one is.
+- **Detection**: runs automatically on import. Images imported before this feature are checked in the background when you open the project; you can also run "▣ Frames" → "Detect frames" in the gallery toolbar. Images with a frame show ▣ in the top-right corner of their card; hover it to see which sides have a frame and how thick each one is (card frames show "card frame (rounded corners)" instead).
 - **What it finds**: frames of any color, on one side, top and bottom, left and right, two adjacent sides (an L shape), or all four sides. It also finds stylized shots where the character overlaps the top or bottom bars, even when most of a bar is covered.
+- **Card frames**: the thin outline with rounded corners around game card art is detected too, including cards with transparent rounded corners and cards cropped on one side. Images that were checked before card frame detection was added keep their old result: run "▣ Frames" → "Re-detect all images" once to find card frames in them (manual marks are kept).
 - **One-click keyword**: use the same menu, or Settings → Tag format / rating → "Add a keyword to images with a frame". The default keyword is `border`. You can change it, for example to `letterboxed`, and separate several keywords with commas. As with white blocks, the keyword is added when the caption is built, so re-tagging does not remove it. After training, put the keyword in the negative prompt.
 - **Find, act on, and fix them**: this works the same as for white blocks. The menu can show only, select, or delete the images with a frame. When detection is wrong, use "▣ Has frame / No frame" at the top of the editor, and ↺ to go back to the detected value.
 - When training on Civitai or locally, the keyword is removed from the sample prompts and added to the sample negative prompt. Upscaling or restoring an image does not change the result.
 - **Frames are not cropped automatically**: in stylized shots the character often overlaps the bars, so cropping would cut off hair or body.
 - **Not counted as frames**:
   - White bars that are white blocks (covering other people) at the edge: these count as white blocks.
-  - 1 px lines: common at the edges of video frames and around card art.
+  - 1 px lines without rounded corners: common at the edges of video frames.
   - Walls or doors in the scene: these have gradients or texture, or differ in color between the left and right sides.
 - **May be missed**: bars with film grain, and bars that are covered too much. You can mark these manually.
-- How it works: on each side it looks for a bar that starts at the edge, has one color, and ends in a straight line. A bar on one side alone must be perfectly flat. Bars in pairs (top and bottom, left and right, or two adjacent sides) must be the same color.
-- API: `POST /api/projects/{id}/frames/scan`; MCP: `detect_frames`; settings `frame_tag_auto` / `frame_tag`.
+- How it works: on each side it looks for a bar that starts at the edge, has one color, and ends in a straight line. A bar on one side alone must be perfectly flat. Bars in pairs (top and bottom, left and right, or two adjacent sides) must be the same color. For card frames, it looks for a thin line of one color in the outer 1–3 rows on every side, plus rounded corners (the corner outside the line is another color, or transparent).
+- API: `POST /api/projects/{id}/frames/scan` (`{"force": true}` re-detects all images); MCP: `detect_frames`; settings `frame_tag_auto` / `frame_tag`. Each image has `frame` = `{sides: {top|bottom|left|right: thickness 0–1}, colors, card, override}` (`null` = not checked yet), plus `has_frame` and `frame_tag_applied`.
 
 ## Upscaling and denoising (waifu2x)
 

@@ -821,6 +821,7 @@
       "card_applied": "边框：caption 已加上“{tag}”",
       "head_badge": "▣ {tag} · {n} 张",
       "card_manual": "手动标记为有边框",
+      "card_kind": "卡面外框（圆角）",
       "side_top": "上",
       "side_bottom": "下",
       "side_left": "左",

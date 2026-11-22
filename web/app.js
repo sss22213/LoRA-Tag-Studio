@@ -1073,11 +1073,13 @@ function blockHint(ids) {
 // 畫面周圍的邊框（上下 / 左右黑邊、任何顏色的色條）沒寫進 caption 會被 LoRA 學進去；開啟關鍵字後加在 caption 最後
 const FRAME_SIDES = ['top', 'bottom', 'left', 'right'];
 
-/** 卡片 / 編輯器上說明偵測到哪幾邊。 */
+/** 卡片 / 編輯器上說明偵測到哪幾邊（卡面外框是很細的線，不列厚度）。 */
 function frameNote(img) {
-  const sides = FRAME_SIDES.filter((n) => img.frame?.sides?.[n] != null);
-  if (!sides.length) return t('frames.card_manual');
-  return t('frames.card_title', { sides: sides.map((n) => `${t(`frames.side_${n}`)} ${Math.round(img.frame.sides[n] * 100)}%`).join(' · ') });
+  const fr = img.frame || {};
+  const pct = (v) => (v < 0.01 ? '<1%' : `${Math.round(v * 100)}%`);
+  const sides = FRAME_SIDES.filter((n) => fr.sides?.[n] != null && !(fr.card && fr.sides[n] < 0.01));
+  const parts = [...(fr.card ? [t('frames.card_kind')] : []), ...sides.map((n) => `${t(`frames.side_${n}`)} ${pct(fr.sides[n])}`)];
+  return parts.length ? t('frames.card_title', { sides: parts.join(' · ') }) : t('frames.card_manual');
 }
 
 // 打開專案時，還沒偵測過邊框的圖片（這個功能加入前匯入的）在背景偵測，不用手動按

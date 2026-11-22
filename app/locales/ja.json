@@ -821,6 +821,7 @@
       "card_applied": "枠：caption に「{tag}」を追加済み",
       "head_badge": "▣ {tag} · {n} 枚",
       "card_manual": "手動で「枠あり」に設定",
+      "card_kind": "カードの枠（角丸）",
       "side_top": "上",
       "side_bottom": "下",
       "side_left": "左",
