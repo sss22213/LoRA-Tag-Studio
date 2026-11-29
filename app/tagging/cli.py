@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,17 @@ ENGINES = ("claude", "codex")
 _CODEX_TOOLS_OFF = ("image_generation", "shell_tool", "unified_exec", "browser_use", "computer_use", "apps", "plugins",
                     "view_image", "web_search_request")
 _USAGE_GRACE = 5.0  # codex 回答後再等這麼久收尾（它有時會接著想跑指令），之後直接結束
+# Claude Code 的模型別名會對應到最新版（隨 CLI 更新），這裡只用來在選單上標出目前對應到哪個模型；
+# 也可以在 CLAUDE_MODELS 寫完整的模型名稱（例如 claude-opus-5-5）。新模型推出時更新這張表。
+CLAUDE_LABELS = {
+    "fable": "Claude Fable 5.2", "opus": "Claude Opus 5.5", "sonnet": "Claude Sonnet 5.5", "haiku": "Claude Haiku 5.5",
+    "claude-fable-5-2": "Claude Fable 5.2", "claude-fable-5-1": "Claude Fable 5.1", "claude-opus-5-5": "Claude Opus 5.5",
+    "claude-opus-5": "Claude Opus 5", "claude-sonnet-5-5": "Claude Sonnet 5.5", "claude-sonnet-5": "Claude Sonnet 5",
+    "claude-haiku-5-5": "Claude Haiku 5.5",
+}
+CODEX_REFRESH = 6 * 3600  # Codex 的模型清單（~/.codex/models_cache.json）超過這麼久就在背景向帳號重新查詢
+_codex_refreshing = threading.Lock()
+_codex_last_try = 0.0  # 上次嘗試更新的時間：失敗或清單沒變時，不會每次讀狀態都重跑
 
 
 class CLIError(RuntimeError):
@@ -87,17 +99,60 @@ def status() -> dict[str, Any]:
 
 
 def models(engine: str) -> list[dict[str, str]]:
-    """可選的模型：claude 用 CLAUDE_MODELS（別名，CLI 會對應到最新版）；codex 依帳號讀 Codex 的模型清單。"""
+    """可選的模型：claude 用 CLAUDE_MODELS（別名，CLI 會對應到最新版）；codex 依帳號讀 Codex 的模型清單
+    （太舊時在背景更新，這次先用目前的清單）。"""
     if engine == "claude":
-        return [{"name": m, "label": m} for m in settings.claude_models]
+        return [{"name": m, "label": CLAUDE_LABELS.get(m.lower(), m)} for m in settings.claude_models]
     if settings.codex_models:
         return [{"name": m, "label": m} for m in settings.codex_models]
+    cache = _creds_dir("codex") / "models_cache.json"
     try:
-        data = json.loads((_creds_dir("codex") / "models_cache.json").read_text())
+        stale = time.time() - cache.stat().st_mtime > CODEX_REFRESH
+    except OSError:
+        stale = True
+    if stale:
+        refresh_codex_models()
+    try:
+        data = json.loads(cache.read_text())
     except (OSError, ValueError):
         return []
-    return [{"name": m["slug"], "label": m.get("display_name") or m["slug"]} for m in data.get("models", [])
-            if m.get("slug") and m.get("visibility") != "hide" and "review" not in m["slug"]]
+    ms = sorted((m for m in data.get("models", []) if isinstance(m, dict)), key=lambda m: m.get("priority") or 999)
+    # 隱藏的、程式碼審查用的、不能看圖的模型不列（caption 一定要看圖）
+    return [{"name": m["slug"], "label": m.get("display_name") or m["slug"]} for m in ms
+            if m.get("slug") and m.get("visibility") != "hide" and "review" not in m["slug"]
+            and "image" in (m.get("input_modalities") or ["image"])]
+
+
+def refresh_codex_models(wait: bool = False) -> bool:
+    """用 `codex debug models` 向帳號查最新的模型清單（Codex 會順便更新 models_cache.json）。
+    預設在背景執行、同時只跑一個；wait=True 時等它跑完，回傳是否成功。沒安裝或沒登入時什麼都不做。"""
+    global _codex_last_try
+    binary = _bin("codex")
+    if not binary or not _logged_in("codex") or (not wait and time.time() - _codex_last_try < 900):
+        return False
+    if not _codex_refreshing.acquire(blocking=False):
+        return False
+    _codex_last_try = time.time()
+
+    def run() -> bool:
+        try:
+            kw, env = _run_as()
+            r = subprocess.run([binary, "debug", "models"], capture_output=True, timeout=60, env=env,
+                               cwd=tempfile.gettempdir(), **kw)
+            if r.returncode != 0:
+                log.info("codex debug models 失敗：%s", r.stderr.decode(errors="replace")[-300:])
+                return False
+            return True
+        except (OSError, subprocess.SubprocessError) as e:
+            log.info("codex debug models 失敗：%s", e)
+            return False
+        finally:
+            _codex_refreshing.release()
+
+    if wait:
+        return run()
+    threading.Thread(target=run, daemon=True).start()
+    return True
 
 
 def default_model(engine: str) -> str:

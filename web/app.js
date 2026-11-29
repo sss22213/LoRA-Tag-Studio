@@ -264,6 +264,9 @@ function dropdown(anchor, items) {
     menu.style.left = `${r.left + shift - menu.offsetParent.getBoundingClientRect().left}px`;
     menu.style.right = 'auto';
   }
+  // 比畫面下緣還長的選單改成可以捲動（按鈕太靠近下緣、放不下時維持原樣，捲動頁面即可）
+  const room = document.documentElement.clientHeight - r.top - pad;
+  if (menu.offsetHeight > room && room >= 200) { menu.style.maxHeight = `${room}px`; menu.style.overflowY = 'auto'; }
   setTimeout(() => document.addEventListener('click', function off(e) {
     if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('click', off); }
   }), 0);
@@ -612,7 +615,6 @@ async function renderProject(pid) {
           <input type="search" id="fSearch" placeholder="${esc(t('ws.search_ph'))}" title="${esc(t('ws.search_help'))}">
           <select id="fStatus"><option value="">${esc(t('ws.all_status'))}</option>${STATUSES.map((k) => `<option value="${k}">${esc(statusName(k))}</option>`).join('')}</select>
           <select id="fRating"><option value="">${esc(t('ws.all_ratings'))}</option>${RATINGS.map((k) => `<option value="${k}">${esc(ratingName(k))}</option>`).join('')}<option value="none">${esc(t('rating.none'))}</option></select>
-          <div class="dropdown"><button class="btn sm" id="btnBlocks" title="${esc(t('blocks.button_help'))}"></button></div>
           <div class="dropdown"><button class="btn sm" id="btnFrames" title="${esc(t('frames.button_help'))}"></button></div>
           <button class="btn sm" id="btnUpscale" title="${esc(t('upscale.button_help'))}"></button>
           <label class="check" title="${esc(t('ws.blur_help'))}"><input type="checkbox" id="fBlur"> ${esc(t('ws.blur'))}</label>
@@ -630,7 +632,6 @@ async function renderProject(pid) {
   $('#fSearch').oninput = debounce((e) => { f.search = e.target.value; renderGallery(); }, 200);
   $('#fStatus').onchange = (e) => { f.status = e.target.value; renderGallery(); };
   $('#fRating').onchange = (e) => { f.rating = e.target.value; renderGallery(); };
-  $('#btnBlocks').onclick = (e) => blocksMenu(e.currentTarget);
   $('#btnFrames').onclick = (e) => framesMenu(e.currentTarget);
   $('#btnUpscale').onclick = () => upscaleDialog();
   $('#fBlur').checked = store.get('blur', true);
@@ -704,6 +705,11 @@ function renderProjectHead() {
     $('#projBadges').insertAdjacentHTML('beforeend', `<span class="badge ok" title="${esc(t('blocks.status_on', { n: applied, tag: s.block_tag }))}">${
       esc(t('blocks.head_badge', { tag: s.block_tag, n: applied }))}</span>`);
   }
+  const cropped = (state.images || []).filter((i) => i.frame_cropped).length;
+  if (cropped) {
+    $('#projBadges').insertAdjacentHTML('beforeend', `<span class="badge ok" title="${esc(t('frames.status_crop', { n: cropped }))}">${
+      esc(t('frames.head_crop', { n: cropped }))}</span>`);
+  }
   const framed = (state.images || []).filter((i) => i.frame_tag_applied).length;
   if (framed) {
     $('#projBadges').insertAdjacentHTML('beforeend', `<span class="badge ok" title="${esc(t('frames.status_on', { n: framed, tag: s.frame_tag }))}">${
@@ -754,7 +760,7 @@ function filteredImages() {
 const cardCache = new Map();
 function cardFor(img) {
   const sig = [img.thumb_url, img.status, img.caption, img.rating, img.flag, img.error, img.has_blocks, img.block_tag_applied,
-    img.has_frame, img.frame_tag_applied,
+    img.has_frame, img.frame_tag_applied, img.frame_cropped,
     img.upscale?.at, img.refined?.at, state.selected.has(img.id)].join('|');
   const cached = cardCache.get(img.id);
   if (cached && cached.sig === sig) return cached.el;
@@ -763,8 +769,9 @@ function cardFor(img) {
       <div class="sel"><input type="checkbox" ${state.selected.has(img.id) ? 'checked' : ''}></div>
       <div class="tl">${img.has_blocks ? `<span class="badge blk ${img.block_tag_applied ? 'ok' : ''}" title="${esc(img.block_tag_applied
     ? t('blocks.card_applied', { tag: state.project.settings.block_tag }) : t('blocks.card_title'))}">▭${img.block_tag_applied ? '✓' : ''}</span>` : ''}${img.has_frame
-    ? `<span class="badge blk ${img.frame_tag_applied ? 'ok' : ''}" title="${esc(img.frame_tag_applied
-      ? t('frames.card_applied', { tag: state.project.settings.frame_tag }) : frameNote(img))}">▣${img.frame_tag_applied ? '✓' : ''}</span>` : ''}${img.upscale
+    ? `<span class="badge blk ${img.frame_tag_applied || img.frame_cropped ? 'ok' : ''}" title="${esc(img.frame_cropped
+      ? `${frameNote(img)}\n${cropNote(img)}` : img.frame_tag_applied
+        ? t('frames.card_applied', { tag: state.project.settings.frame_tag }) : frameNote(img))}">▣${img.frame_cropped ? '✂' : img.frame_tag_applied ? '✓' : ''}</span>` : ''}${img.upscale
     ? `<span class="badge up" title="${esc(upscaledNote(img))}">${upscaledBadge(img)}</span>` : ''}${img.refined
     ? `<span class="badge ai" title="${esc(t(img.refined.kind === 'tag' ? 'ai.card' : 'refine.card', { engine: t(`settings.vlm_engine_${img.refined.engine}`), changes: img.refined.changes || '' }))}">✦</span>` : ''}${img.rating && img.rating !== 'general' ? ratingBadge(img.rating) : ''}<span class="st ${img.status}" title="${esc(statusName(img.status))}${img.error ? ': ' + esc(img.error) : ''}"></span></div>
       ${img.flag ? `<div class="flag" title="${esc(img.flag)}">⚠ ${esc(t('gallery.will_exclude'))}</div>` : ''}
@@ -808,7 +815,6 @@ function renderGallery() {
     + (flagged ? t('gallery.count_flagged', { n: flagged }) : '');
   $('#selAll').checked = list.length > 0 && list.every((i) => state.selected.has(i.id));
   renderBulkBar();
-  renderBlocksButton();
   renderFramesButton();
   renderUpscaleButton();
 }
@@ -992,69 +998,14 @@ async function restoreUpscaled(ids) {
 }
 
 /* ---------------------------------------------------------------- 白色色塊 */
-// 遮擋用的白色色塊（例如蓋掉其他人）沒寫進 caption 會被 LoRA 學進去；開啟關鍵字後，有色塊的圖片 caption 最後會加上它
-function renderBlocksButton() {
-  const btn = $('#btnBlocks');
-  if (!btn) return;
-  const n = state.images.filter((i) => i.has_blocks).length;
-  const applied = state.images.filter((i) => i.block_tag_applied).length;
-  btn.classList.toggle('active', state.filter.blocks);
-  btn.title = applied ? t('blocks.status_on', { n: applied, tag: state.project.settings.block_tag }) : t('blocks.button_help');
-  btn.innerHTML = `▭ ${esc(t('blocks.button'))}${applied ? ` <span class="badge ok">✓ ${esc(t('blocks.button_on', { n: applied }))}</span>`
-    : n ? ` <span class="badge">${n}</span>` : ''} ▾`;
-  renderProjectHead();
-}
-
-async function scanBlocks(force) {
-  const busy = toast(t('blocks.scanning'), 'info', 600000);
-  try {
-    const r = await api(`/projects/${state.project.id}/blocks/scan`, { method: 'POST', body: { force } });
-    toast(t('blocks.scan_done', { scanned: r.scanned, n: r.with_blocks }), 'ok', 6000);
-    await reloadImages();
-  } catch (e) { toast(e.message, 'err'); } finally { busy.remove(); }
-}
-
+// 遮擋用的白色色塊（例如蓋掉其他人）沒寫進 caption 會被 LoRA 學進去；開啟關鍵字後，有色塊的圖片 caption 最後會加上它。
+// 和邊框共用工具列的「▣ 邊框 / 色塊」選單（framesMenu）
 async function setBlockTagAuto(on) {
   const s = state.project.settings;
   state.project = await api(`/projects/${state.project.id}`, { method: 'PATCH', body: { settings: { block_tag_auto: on } } });
   renderProjectHead(); renderSide(); await reloadImages();
   const n = state.images.filter((i) => i.has_blocks).length;
   toast(on ? t('blocks.auto_on_done', { n, tag: s.block_tag }) : t('blocks.auto_off_done', { tag: s.block_tag }), 'ok', 9000);
-}
-
-function blocksMenu(anchor) {
-  const s = state.project.settings;
-  const withBlocks = state.images.filter((i) => i.has_blocks);
-  const n = withBlocks.length;
-  const unscanned = state.images.filter((i) => i.blocks == null).length;
-  const tag = s.block_tag;
-  const applied = state.images.filter((i) => i.block_tag_applied).length;
-  const status = applied ? { info: t('blocks.status_on', { n: applied, tag }), cls: 'ok' }
-    : n ? { info: t('blocks.status_off', { n }), cls: 'warn' } : null;
-  dropdown(anchor, [
-    ...(status ? [status, '-'] : []),
-    unscanned ? { label: t('blocks.scan_n', { n: unscanned }), help: t('blocks.scan_help'), onClick: () => scanBlocks(false) }
-      : { label: t('blocks.rescan'), help: t('blocks.rescan_help'), onClick: () => scanBlocks(true) },
-    '-',
-    { label: s.block_tag_auto ? t('blocks.auto_off', { tag }) : t('blocks.auto_on', { tag, n }),
-      help: s.block_tag_auto ? t('blocks.auto_off_help') : t('blocks.auto_on_help', { tag }),
-      onClick: () => setBlockTagAuto(!s.block_tag_auto).catch((e) => toast(e.message, 'err')) },
-    { label: state.filter.blocks ? t('blocks.show_all') : t('blocks.show_only', { n }), disabled: !n && !state.filter.blocks,
-      onClick: () => { state.filter.blocks = !state.filter.blocks; renderGallery(); } },
-    { label: t('blocks.select_all', { n }), help: t('blocks.select_help'), disabled: !n, onClick: () => {
-      state.selected = new Set(withBlocks.map((i) => i.id));
-      state.filter.blocks = true;
-      renderGallery();
-    } },
-    { label: t('blocks.delete_all', { n }), disabled: !n, onClick: async () => {
-      if (!await confirmBox(t('bulk.delete_confirm', { n }), { ok: t('common.delete'), danger: true })) return;
-      try {
-        await api(`/projects/${state.project.id}/images/delete`, { method: 'POST', body: { ids: withBlocks.map((i) => i.id) } });
-        state.selected.clear(); state.filter.blocks = false;
-        toast(t('bulk.deleted'), 'ok'); reloadImages();
-      } catch (e) { toast(e.message, 'err'); }
-    } },
-  ]);
 }
 
 /** 新匯入的圖片裡有白色色塊 / 邊框、但還沒開啟關鍵字時提醒。 */
@@ -1064,14 +1015,26 @@ function blockHint(ids) {
   const set = new Set(ids);
   const added = state.images.filter((i) => set.has(i.id));
   const nb = s.block_tag_auto ? 0 : added.filter((i) => i.has_blocks).length;
-  const nf = s.frame_tag_auto ? 0 : added.filter((i) => i.has_frame).length;
+  const nf = s.frame_tag_auto || s.frame_crop ? 0 : added.filter((i) => i.has_frame).length;
   if (nb) toast(t('blocks.import_hint', { n: nb }), 'warn', 9000);
   if (nf) toast(t('frames.import_hint', { n: nf }), 'warn', 9000);
 }
 
 /* ---------------------------------------------------------------- 邊框 */
-// 畫面周圍的邊框（上下 / 左右黑邊、任何顏色的色條）沒寫進 caption 會被 LoRA 學進去；開啟關鍵字後加在 caption 最後
+// 畫面周圍的邊框（上下 / 左右黑邊、任何顏色的色條、卡面外框）會被 LoRA 學進去：
+// 「裁掉邊框」在匯出 / 訓練時裁掉（原圖不動）；關鍵字加在 caption 最後（大部分圖片都有邊框時效果有限）
 const FRAME_SIDES = ['top', 'bottom', 'left', 'right'];
+
+/** 可以裁掉邊框的圖：有邊框、而且偵測到邊框的位置（只手動標記的不行）。 */
+const canCropFrame = (img) => img.has_frame && Object.keys(img.frame?.sides || {}).length > 0;
+
+/** 匯出 / 訓練時會裁掉多少：「裁掉邊框：上 2% · 左 12%」。 */
+function cropNote(img) {
+  const cr = img.frame?.crop;
+  if (!cr) return t('frames.crop_pending');
+  const pct = (v) => (v < 0.01 ? '<1%' : `${Math.round(v * 100)}%`);
+  return t('frames.card_cropped', { sides: FRAME_SIDES.filter((n) => cr[n]).map((n) => `${t(`frames.side_${n}`)} ${pct(cr[n])}`).join(' · ') });
+}
 
 /** 卡片 / 編輯器上說明偵測到哪幾邊（卡面外框是很細的線，不列厚度）。 */
 function frameNote(img) {
@@ -1082,10 +1045,10 @@ function frameNote(img) {
   return parts.length ? t('frames.card_title', { sides: parts.join(' · ') }) : t('frames.card_manual');
 }
 
-// 打開專案時，還沒偵測過邊框的圖片（這個功能加入前匯入的）在背景偵測，不用手動按
+// 打開專案時，還沒偵測過邊框的圖片（這個功能加入前匯入的）和舊版的偵測結果在背景偵測，不用手動按
 const frameScanning = new Set();
 async function autoScanFrames(pid) {
-  const n = state.images.filter((i) => i.frame == null).length;
+  const n = state.images.filter((i) => i.frame == null || i.frame_stale).length;
   if (!n || frameScanning.has(pid)) return;
   frameScanning.add(pid);
   const busy = toast(t('frames.auto_scanning', { n }), 'info', 600000);
@@ -1094,26 +1057,36 @@ async function autoScanFrames(pid) {
     if (state.project?.id !== pid || !$('#gallery')) return;  // 已經切到別的畫面
     await reloadImages();
     refreshEditor();
-    if (r.with_frame && !state.project.settings.frame_tag_auto) toast(t('frames.auto_scan_done', { n: r.with_frame }), 'warn', 9000);
+    const s = state.project.settings;
+    if (r.with_frame && !s.frame_tag_auto && !s.frame_crop) toast(t('frames.auto_scan_done', { n: r.with_frame }), 'warn', 9000);
   } catch (e) { toast(e.message, 'err'); } finally { busy.remove(); frameScanning.delete(pid); }
 }
 
+/** 工具列「▣ 邊框 / 色塊」：邊框和白色色塊共用一個按鈕和選單（偵測、關鍵字各自分開）。 */
 function renderFramesButton() {
   const btn = $('#btnFrames');
   if (!btn) return;
-  const n = state.images.filter((i) => i.has_frame).length;
-  const applied = state.images.filter((i) => i.frame_tag_applied).length;
-  btn.classList.toggle('active', state.filter.frames);
-  btn.title = applied ? t('frames.status_on', { n: applied, tag: state.project.settings.frame_tag }) : t('frames.button_help');
-  btn.innerHTML = `▣ ${esc(t('frames.button'))}${applied ? ` <span class="badge ok">✓ ${esc(t('frames.button_on', { n: applied }))}</span>`
-    : n ? ` <span class="badge">${n}</span>` : ''} ▾`;
+  const s = state.project.settings;
+  const any = state.images.filter((i) => i.has_frame || i.has_blocks).length;
+  const cropped = state.images.filter((i) => i.frame_cropped).length;
+  const applied = state.images.filter((i) => i.frame_tag_applied || i.block_tag_applied).length;
+  const fApplied = state.images.filter((i) => i.frame_tag_applied).length;
+  const bApplied = state.images.filter((i) => i.block_tag_applied).length;
+  btn.classList.toggle('active', !!(state.filter.frames || state.filter.blocks));
+  btn.title = [cropped ? t('frames.status_crop', { n: cropped }) : '', fApplied ? t('frames.status_on', { n: fApplied, tag: s.frame_tag }) : '',
+    bApplied ? t('blocks.status_on', { n: bApplied, tag: s.block_tag }) : ''].filter(Boolean).join('\n') || t('frames.button_help');
+  btn.innerHTML = `▣ ${esc(t('frames.button'))}${cropped ? ` <span class="badge ok">✂ ${esc(t('frames.button_crop', { n: cropped }))}</span>` : ''}${
+    applied ? ` <span class="badge ok">✓ ${esc(t('frames.button_on', { n: applied }))}</span>` : ''}${!cropped && !applied && any ? ` <span class="badge">${any}</span>` : ''} ▾`;
+  renderProjectHead();
 }
 
-async function scanFrames(force) {
+/** 偵測邊框和白色色塊：先白色色塊（貼邊的白色色塊不算邊框，邊框偵測要用到它），再邊框。 */
+async function scanMarks(force) {
   const busy = toast(t('frames.scanning'), 'info', 600000);
   try {
-    const r = await api(`/projects/${state.project.id}/frames/scan`, { method: 'POST', body: { force } });
-    toast(t('frames.scan_done', { scanned: r.scanned, n: r.with_frame }), 'ok', 6000);
+    const b = await api(`/projects/${state.project.id}/blocks/scan`, { method: 'POST', body: { force } });
+    const f = await api(`/projects/${state.project.id}/frames/scan`, { method: 'POST', body: { force } });
+    toast(t('frames.scan_done', { scanned: Math.max(b.scanned, f.scanned), f: f.with_frame, b: b.with_blocks }), 'ok', 6000);
     await reloadImages();
   } catch (e) { toast(e.message, 'err'); } finally { busy.remove(); }
 }
@@ -1122,43 +1095,98 @@ async function setFrameTagAuto(on) {
   const s = state.project.settings;
   state.project = await api(`/projects/${state.project.id}`, { method: 'PATCH', body: { settings: { frame_tag_auto: on } } });
   renderProjectHead(); renderSide(); await reloadImages();
-  const n = state.images.filter((i) => i.has_frame).length;
+  const n = state.images.filter((i) => i.frame_tag_applied).length;
   toast(on ? t('frames.auto_on_done', { n, tag: s.frame_tag }) : t('frames.auto_off_done', { tag: s.frame_tag }), 'ok', 9000);
+}
+
+async function setFrameCrop(on) {
+  state.project = await api(`/projects/${state.project.id}`, { method: 'PATCH', body: { settings: { frame_crop: on } } });
+  renderProjectHead(); renderSide(); await reloadImages();
+  refreshEditor();
+  const n = state.images.filter((i) => i.frame_cropped).length;
+  toast(on ? t('frames.crop_on_done', { n }) : t('frames.crop_off_done'), 'ok', 9000);
 }
 
 function framesMenu(anchor) {
   const s = state.project.settings;
   const withFrame = state.images.filter((i) => i.has_frame);
-  const n = withFrame.length;
-  const unscanned = state.images.filter((i) => i.frame == null).length;
-  const tag = s.frame_tag;
+  const withBlocks = state.images.filter((i) => i.has_blocks);
+  const n = withFrame.length, nb = withBlocks.length;
+  const unscanned = state.images.filter((i) => i.frame == null || i.frame_stale || i.blocks == null).length;
+  const tag = s.frame_tag, btag = s.block_tag;
   const applied = state.images.filter((i) => i.frame_tag_applied).length;
-  const status = applied ? { info: t('frames.status_on', { n: applied, tag }), cls: 'ok' }
-    : n ? { info: t('frames.status_off', { n }), cls: 'warn' } : null;
+  const bApplied = state.images.filter((i) => i.block_tag_applied).length;
+  const cropped = state.images.filter((i) => i.frame_cropped).length;
+  const croppable = withFrame.filter(canCropFrame).length;
+  const keywordable = s.frame_crop ? n - croppable : n;  // 裁掉邊框時，只有裁不掉的圖會加邊框關鍵字
+  const status = [
+    ...(cropped ? [{ info: t('frames.status_crop', { n: cropped }), cls: 'ok' }] : []),
+    ...(s.frame_crop && n > croppable ? [{ info: t('frames.crop_manual', { n: n - croppable }), cls: 'warn' }] : []),
+    ...(applied ? [{ info: t('frames.status_on', { n: applied, tag }), cls: 'ok' }] : []),
+    ...(n && !cropped && !applied ? [{ info: t('frames.status_off', { n }), cls: 'warn' }] : []),
+    ...(bApplied ? [{ info: t('blocks.status_on', { n: bApplied, tag: btag }), cls: 'ok' }]
+      : nb ? [{ info: t('blocks.status_off', { n: nb }), cls: 'warn' }] : []),
+  ];
+  // 選取 / 刪除的對象：正在只顯示某一種時是那一種，否則是有邊框或色塊的圖
+  const kind = state.filter.frames ? 'frames' : state.filter.blocks ? 'blocks' : 'any';
+  const targets = kind === 'frames' ? withFrame : kind === 'blocks' ? withBlocks : state.images.filter((i) => i.has_frame || i.has_blocks);
+  const nt = targets.length;
+  const filtered = state.filter.frames || state.filter.blocks;
   dropdown(anchor, [
-    ...(status ? [status, '-'] : []),
-    unscanned ? { label: t('frames.scan_n', { n: unscanned }), help: t('frames.scan_help'), onClick: () => scanFrames(false) }
-      : { label: t('frames.rescan'), help: t('frames.rescan_help'), onClick: () => scanFrames(true) },
+    ...(status.length ? [...status, '-'] : []),
+    unscanned ? { label: t('frames.scan_n', { n: unscanned }), help: t('frames.scan_help'), onClick: () => scanMarks(false) }
+      : { label: t('frames.rescan'), help: t('frames.rescan_help'), onClick: () => scanMarks(true) },
     '-',
-    { label: s.frame_tag_auto ? t('frames.auto_off', { tag }) : t('frames.auto_on', { tag, n }),
-      help: s.frame_tag_auto ? t('frames.auto_off_help') : t('frames.auto_on_help', { tag }),
+    { label: s.frame_crop ? t('frames.crop_off') : t('frames.crop_on', { n: croppable }),
+      help: s.frame_crop ? t('frames.crop_off_help') : t('frames.crop_on_help'), disabled: !s.frame_crop && !croppable,
+      onClick: () => setFrameCrop(!s.frame_crop).catch((e) => toast(e.message, 'err')) },
+    { label: t('frames.review', { n: croppable }), help: t('frames.review_help'), disabled: !croppable, onClick: cropReview },
+    { label: s.frame_tag_auto ? t('frames.auto_off', { tag }) : t('frames.auto_on', { tag, n: keywordable }),
+      help: s.frame_tag_auto ? t('frames.auto_off_help') : s.frame_crop ? t('frames.auto_on_crop_help') : t('frames.auto_on_help', { tag }),
+      disabled: !s.frame_tag_auto && !keywordable,
       onClick: () => setFrameTagAuto(!s.frame_tag_auto).catch((e) => toast(e.message, 'err')) },
-    { label: state.filter.frames ? t('frames.show_all') : t('frames.show_only', { n }), disabled: !n && !state.filter.frames,
-      onClick: () => { state.filter.frames = !state.filter.frames; renderGallery(); } },
-    { label: t('frames.select_all', { n }), help: t('frames.select_help'), disabled: !n, onClick: () => {
-      state.selected = new Set(withFrame.map((i) => i.id));
-      state.filter.frames = true;
-      renderGallery();
-    } },
-    { label: t('frames.delete_all', { n }), disabled: !n, onClick: async () => {
-      if (!await confirmBox(t('bulk.delete_confirm', { n }), { ok: t('common.delete'), danger: true })) return;
+    { label: s.block_tag_auto ? t('blocks.auto_off', { tag: btag }) : t('blocks.auto_on', { tag: btag, n: nb }),
+      help: s.block_tag_auto ? t('blocks.auto_off_help') : t('blocks.auto_on_help', { tag: btag }),
+      onClick: () => setBlockTagAuto(!s.block_tag_auto).catch((e) => toast(e.message, 'err')) },
+    '-',
+    ...(filtered
+      ? [{ label: t('frames.show_all'), onClick: () => { state.filter.frames = state.filter.blocks = false; renderGallery(); } }]
+      : [{ label: t('frames.show_only', { n }), disabled: !n, onClick: () => { state.filter.frames = true; state.filter.blocks = false; renderGallery(); } },
+        { label: t('blocks.show_only', { n: nb }), disabled: !nb, onClick: () => { state.filter.blocks = true; state.filter.frames = false; renderGallery(); } }]),
+    { label: kind === 'any' ? t('frames.select_any', { n: nt }) : t(`${kind}.select_all`, { n: nt }), help: t('frames.select_help'), disabled: !nt,
+      onClick: () => { state.selected = new Set(targets.map((i) => i.id)); renderGallery(); } },
+    { label: kind === 'any' ? t('frames.delete_any', { n: nt }) : t(`${kind}.delete_all`, { n: nt }), disabled: !nt, onClick: async () => {
+      if (!await confirmBox(t('bulk.delete_confirm', { n: nt }), { ok: t('common.delete'), danger: true })) return;
       try {
-        await api(`/projects/${state.project.id}/images/delete`, { method: 'POST', body: { ids: withFrame.map((i) => i.id) } });
-        state.selected.clear(); state.filter.frames = false;
+        await api(`/projects/${state.project.id}/images/delete`, { method: 'POST', body: { ids: targets.map((i) => i.id) } });
+        state.selected.clear(); state.filter.frames = state.filter.blocks = false;
         toast(t('bulk.deleted'), 'ok'); reloadImages();
       } catch (e) { toast(e.message, 'err'); }
     } },
   ]);
+}
+
+/** 審查裁掉邊框後的圖：格狀列出匯出 / 訓練時實際用的圖，點一張打開編輯器（顯示裁切後，可切回原圖）。 */
+function cropReview() {
+  const body = h('<div class="crop-review"><p class="muted" id="crHint"></p><div class="crop-grid" id="crGrid"></div></div>');
+  const m = modal({ title: t('frames.review_title_n', { n: state.images.filter(canCropFrame).length }), body, size: 'wide' });
+  const draw = () => {
+    const list = state.images.filter(canCropFrame);
+    $('.modal-head h3', m.el).textContent = t('frames.review_title_n', { n: list.length });
+    $('#crHint', body).textContent = t('frames.review_hint') + (state.project.settings.frame_crop ? '' : ` ${t('frames.review_off')}`);
+    $('#crGrid', body).innerHTML = list.map((i) => `<button class="crop-tile" data-id="${i.id}" title="${esc(`${i.original_name}\n${cropNote(i)}`)}">
+        <span class="crop-pic"><img loading="lazy" src="${i.cropped_url}&size=360" alt=""></span>
+        <span class="crop-name">${esc(i.original_name)}</span>
+        <small>${i.width}×${i.height} → ${i.cropped_size ? i.cropped_size.join('×') : '…'}</small></button>`).join('')
+      || `<p class="muted">${esc(t('frames.review_empty'))}</p>`;
+  };
+  draw();
+  $('#crGrid', body).onclick = (e) => {
+    const tile = e.target.closest('.crop-tile');
+    if (!tile) return;
+    openEditor(tile.dataset.id, { ids: state.images.filter(canCropFrame).map((i) => i.id), cropped: true,
+      onClose: () => { if (m.el.isConnected) draw(); } });
+  };
 }
 
 /* ---------------------------------------------------------------- 上傳 / 匯入 */
@@ -1632,6 +1660,7 @@ const SETTINGS_SECTIONS = () => {
       { key: 'append_tags', type: 'text' },
       { key: 'block_tag_auto', type: 'check' },
       { key: 'block_tag', type: 'text', placeholder: 'white rectangle' },
+      { key: 'frame_crop', type: 'check' },
       { key: 'frame_tag_auto', type: 'check' },
       { key: 'frame_tag', type: 'text', placeholder: 'border' },
       { key: 'include_rating', type: 'check' },
@@ -1972,13 +2001,16 @@ function bindCopy(root) {
 
 /* ---------------------------------------------------------------- 單張編輯器 */
 let editor = null;
+let edCroppedView = false;  // 編輯器顯示裁掉邊框後的圖（同一次編輯換圖時保留）
 
-function openEditor(id) {
-  const list = filteredImages();
+/** opts.ids：只在這些圖之間切換；opts.cropped：先顯示裁掉邊框後的圖（審查裁切結果用）；opts.onClose：關閉後呼叫。 */
+function openEditor(id, opts = {}) {
+  const list = opts.ids ? state.images.filter((i) => opts.ids.includes(i.id)) : filteredImages();
   let idx = list.findIndex((i) => i.id === id);
   if (idx < 0) return;
+  edCroppedView = !!opts.cropped;
   const body = h(`<div class="editor">
-      <div class="ed-img"><img id="edImg" alt=""></div>
+      <div class="ed-img"><img id="edImg" alt=""><div class="ed-crop" id="edCrop" hidden><div></div></div><button class="btn sm ed-view" id="edView" hidden></button></div>
       <div class="ed-panel">
         <div class="ed-meta" id="edMeta"></div>
         <div id="edAlerts"></div>
@@ -1997,7 +2029,7 @@ function openEditor(id) {
         </div>
         <div class="muted" style="font-size:12px">${esc(t('editor.autosave'))}</div>
       </div></div>`);
-  const m = modal({ title: t('editor.title_simple'), body, size: 'wide', onClose: () => { document.removeEventListener('keydown', keys); editor = null; } });
+  const m = modal({ title: t('editor.title_simple'), body, size: 'wide', onClose: () => { document.removeEventListener('keydown', keys); resize.disconnect(); editor = null; opts.onClose?.(); } });
   const title = $('.modal-head h3', m.el);
   let tags = [], cur = null;
   const tagSuggest = h('<datalist id="tagSuggest"></datalist>');
@@ -2029,21 +2061,55 @@ function openEditor(id) {
     $('#edAlerts', body).innerHTML = alerts.join('');
     const manual = cur.blocks?.override != null;
     const frameManual = cur.frame?.override != null;
-    $('#edMeta', body).innerHTML = `<b style="color:var(--text)">${esc(cur.original_name)}</b> · ${cur.width}×${cur.height}${cur.upscale
+    const cs = cur.cropped_size && (cur.frame_cropped || edCroppedView) ? cur.cropped_size : null;
+    $('#edMeta', body).innerHTML = `<b style="color:var(--text)">${esc(cur.original_name)}</b> · ${cur.width}×${cur.height}${cs
+      ? ` <span class="badge" title="${esc(cropNote(cur))}">✂ ${esc(t('frames.cropped_size', { w: cs[0], h: cs[1] }))}</span>` : ''}${cur.upscale
       ? ` <span class="badge up" title="${esc(upscaledNote(cur))}">${cur.upscale.scale === 1
         ? `✧ ${esc(t('upscale.editor_info_denoise', { noise: cur.upscale.noise }))}`
         : `⤢ ${esc(t('upscale.editor_info', { scale: cur.upscale.scale, w: cur.upscale.original.width, h: cur.upscale.original.height }))}`}</span>` : ''} ${ratingBadge(cur.rating)}
       <span class="badge"><span class="st ${cur.status}" style="width:8px;height:8px;border:0;border-radius:50%;display:inline-block"></span>${esc(statusName(cur.status))}</span>
       <button class="btn sm ${cur.has_blocks ? 'active' : ''}" id="edBlocks" title="${esc(t('blocks.ed_help'))}">▭ ${esc(t(cur.has_blocks ? 'blocks.ed_has' : 'blocks.ed_none'))}${manual ? ` · ${esc(t('blocks.ed_manual'))}` : ''}</button>
       ${manual ? `<button class="btn sm ghost" id="edBlocksReset" title="${esc(t('blocks.ed_reset'))}">↺</button>` : ''}
-      <button class="btn sm ${cur.has_frame ? 'active' : ''}" id="edFrame" title="${esc((cur.has_frame ? frameNote(cur) + '\n' : '') + t('frames.ed_help'))}">▣ ${esc(t(cur.has_frame ? 'frames.ed_has' : cur.frame == null ? 'frames.ed_unscanned' : 'frames.ed_none'))}${frameManual ? ` · ${esc(t('blocks.ed_manual'))}` : ''}</button>
+      <button class="btn sm ${cur.has_frame ? 'active' : ''}" id="edFrame" title="${esc((cur.has_frame ? frameNote(cur) + '\n' : '') + (cur.frame_cropped ? cropNote(cur) + '\n' : '') + t('frames.ed_help'))}">▣ ${esc(t(cur.has_frame ? 'frames.ed_has' : cur.frame == null ? 'frames.ed_unscanned' : 'frames.ed_none'))}${frameManual ? ` · ${esc(t('blocks.ed_manual'))}` : ''}${cur.frame_cropped ? ` · ✂ ${esc(t('frames.ed_cropped'))}` : ''}</button>
       ${frameManual ? `<button class="btn sm ghost" id="edFrameReset" title="${esc(t('frames.ed_reset'))}">↺</button>` : ''}`;
     $('#edBlocks', body).onclick = () => persist({ has_blocks: !cur.has_blocks });
     $('#edFrame', body).onclick = () => persist({ has_frame: !cur.has_frame });
     if (frameManual) $('#edFrameReset', body).onclick = () => persist({ clear_frame_override: true });
     $('#edRestore', body).hidden = !cur.upscale;
     if (manual) $('#edBlocksReset', body).onclick = () => persist({ clear_blocks_override: true });
+    setImg();
+    placeCrop();
   }
+
+  // 原圖 / 裁掉邊框後（cropped_url = 匯出、訓練時實際用的圖）
+  function setImg() {
+    const el = $('#edImg', body), view = $('#edView', body);
+    const src = edCroppedView && cur.cropped_url ? cur.cropped_url : cur.image_url;
+    if (el.getAttribute('src') !== src) el.src = src;
+    view.hidden = !cur.cropped_url;
+    view.classList.toggle('active', edCroppedView);
+    view.textContent = edCroppedView ? `↩ ${t('frames.view_original')}` : `✂ ${t('frames.view_cropped')}`;
+    view.title = t(edCroppedView ? 'frames.view_original_help' : 'frames.view_cropped_help');
+  }
+  $('#edView', body).onclick = () => { edCroppedView = !edCroppedView; showPreview(); };
+
+  // 匯出 / 訓練時會裁掉的部分調暗，虛線框是留下來的範圍（圖片用 object-fit: contain 置中，依實際顯示的位置計算）
+  function placeCrop() {
+    const img = $('#edImg', body), box = $('#edCrop', body);
+    const cr = cur?.frame_cropped && cur.frame?.crop;
+    if (!cr || !img.naturalWidth || img.getAttribute('src') !== cur.image_url) { box.hidden = true; return; }
+    const W = img.clientWidth, H = img.clientHeight;
+    const k = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+    const cw = img.naturalWidth * k, ch = img.naturalHeight * k;
+    Object.assign(box.style, { left: `${img.offsetLeft + (W - cw) / 2}px`, top: `${img.offsetTop + (H - ch) / 2}px`, width: `${cw}px`, height: `${ch}px` });
+    Object.assign(box.firstElementChild.style, { left: `${(cr.left || 0) * cw}px`, top: `${(cr.top || 0) * ch}px`,
+      right: `${(cr.right || 0) * cw}px`, bottom: `${(cr.bottom || 0) * ch}px` });
+    box.title = cropNote(cur);
+    box.hidden = false;
+  }
+  $('#edImg', body).onload = placeCrop;
+  const resize = new ResizeObserver(() => placeCrop());
+  resize.observe($('.ed-img', body));
 
   function drawChips() {
     const wrap = $('#edChips', body);
@@ -2088,7 +2154,6 @@ function openEditor(id) {
     cur = list[idx] && state.images.find((x) => x.id === list[idx].id);
     if (!cur) { m.close(); return; }
     tags = [...cur.tags];
-    if ($('#edImg', body).getAttribute('src') !== cur.image_url) $('#edImg', body).src = cur.image_url;
     $('#edNl', body).value = cur.nl_caption || '';
     title.textContent = t('editor.title', { i: idx + 1, n: list.length });
     drawChips(); showPreview();
@@ -2119,15 +2184,16 @@ function openEditor(id) {
     if ($('#modalRoot').lastElementChild !== m.el) return;
     if (e.key === 'ArrowLeft') $('#edPrev', body).click();
     if (e.key === 'ArrowRight') $('#edNext', body).click();
+    if ((e.key === 'c' || e.key === 'C') && !e.ctrlKey && !e.metaKey && !$('#edView', body).hidden) $('#edView', body).click();
   };
   document.addEventListener('keydown', keys);
   editor = {
     refresh: () => {
       const fresh = state.images.find((x) => x.id === cur?.id);
       if (fresh && (fresh.caption !== cur.caption || fresh.status !== cur.status || fresh.error !== cur.error
-        || fresh.image_url !== cur.image_url)) {
+        || fresh.image_url !== cur.image_url || fresh.frame_cropped !== cur.frame_cropped
+        || JSON.stringify(fresh.frame) !== JSON.stringify(cur.frame))) {
         cur = fresh; tags = [...cur.tags]; $('#edNl', body).value = cur.nl_caption || ''; drawChips(); showPreview();
-        if ($('#edImg', body).getAttribute('src') !== cur.image_url) $('#edImg', body).src = cur.image_url;
       }
     },
   };
@@ -2602,7 +2668,7 @@ async function civitaiDialog({ focusRuns = false } = {}) {
   $('#cvShuffle', body).checked = hints.shuffle_caption;
   setv('#cvKeep', hints.keep_tokens);
   setv('#cvTrigger', s.trigger || '');
-  setv('#cvNeg', [profDefault.negative, s.block_tag_auto ? s.block_tag : '', s.frame_tag_auto ? s.frame_tag : ''].filter(Boolean).join(', '));
+  setv('#cvNeg', [profDefault.negative, s.block_tag_auto ? s.block_tag : '', s.frame_tag_auto || s.frame_crop ? s.frame_tag : ''].filter(Boolean).join(', '));
   $('#cvTe', body).onchange = syncDisabled;
   $('#cvShuffle', body).onchange = syncDisabled;
   $('#cvType', body).value = profDefault.type;

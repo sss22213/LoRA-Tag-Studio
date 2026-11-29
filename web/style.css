@@ -277,6 +277,19 @@ label { display: block; }
 .editor { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(360px, 1fr); gap: 18px; height: 100%; }
 .ed-img { background: var(--panel-2) repeating-conic-gradient(var(--panel-3) 0 25%, transparent 0 50%) 50% / 20px 20px; border-radius: 10px; display: flex; align-items: center; justify-content: center; min-height: 0; overflow: hidden; }
 .ed-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ed-img { position: relative; }
+.ed-crop { position: absolute; overflow: hidden; pointer-events: none; }
+.ed-crop[hidden] { display: none; }
+.ed-crop > div { position: absolute; outline: 2px dashed rgba(255, 255, 255, .9); box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); }
+.ed-view { position: absolute; top: 8px; left: 8px; z-index: 2; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+.ed-view[hidden] { display: none; }
+.crop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.crop-tile { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text); cursor: pointer; text-align: left; font: inherit; min-width: 0; }
+.crop-tile:hover { border-color: var(--accent); }
+.crop-pic { display: flex; align-items: center; justify-content: center; height: 190px; border-radius: 6px; background: var(--panel-2) repeating-conic-gradient(var(--panel-3) 0 25%, transparent 0 50%) 50% / 16px 16px; overflow: hidden; }
+.crop-pic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.crop-name { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crop-tile small { color: var(--muted); font-size: 11px; }
 .ed-panel { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding-right: 4px; }
 .ed-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--muted); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); min-height: 48px; align-content: flex-start; }

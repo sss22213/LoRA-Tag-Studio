@@ -11,9 +11,15 @@
 - 卡面外框（遊戲卡面的細外框 + 圓角）另外判斷（_card）：四邊最外 1–3 行有一條顏色接近一致的細線，
   和往內 3 px 的畫面逐點不同色，而且角落外側是一塊不是線的顏色的區域（圓角）；或四個圓角是透明的。
   影片邊緣的 1 px 細線是直角，角落就是線的顏色，所以不算。
+
+裁切範圍（crop_insets）：caption 加上關鍵字只能讓模型把邊框和關鍵字連在一起，大部分圖片都有邊框時，
+邊框還是會被學成角色的一部分；開啟「裁掉邊框」時，匯出 / 訓練用的圖片會先裁掉這個範圍（原圖不動）。
+- 色條：裁到色條的內緣，再往內吃掉緊貼著的「整行一致」的行（分隔線、陰影）。
+- 卡面：細線 + 內圈一致的行（白邊、第二條線），再加上圓角沿對角線的長度，裁完的四個角才不會留下圓角。
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Iterable
 
 import numpy as np
@@ -30,6 +36,14 @@ OPPOSITE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
 CARD_ROWS = 3  # 卡面的細線在最外 1–3 行（卡面比畫布小一兩 px 時線會往內一點）
 CARD_CORNER = 0.006  # 圓角外側檢查的方塊大小（短邊的比例，至少 3 px）
 CARD_ENDS = {"top": ("tl", "tr"), "bottom": ("bl", "br"), "left": ("tl", "bl"), "right": ("tr", "br")}
+CORNER_SIDES = {"tl": ("top", "left"), "tr": ("top", "right"), "bl": ("bottom", "left"), "br": ("bottom", "right")}
+VERSION = 2  # 偵測結果的版本：舊版（沒有 v、沒有裁切範圍）的結果在開啟專案時會自動重新偵測
+ROW_TOL = 30  # 裁切：一行裡和中位數相差多少以內算同色
+ROW_SAME = 0.85  # 裁切：一行有多少比例同色算「整行一致」（邊框的一部分）
+CROP_EXTRA = 0.015  # 裁切：色條 / 卡面細線之後，最多再往內吃掉多少一致的行（比例）
+CROP_CORNER = 0.04  # 裁切：圓角沿對角線最多量多長（短邊比例）
+CROP_CARD_MAX = 0.06  # 裁切：卡面的細線那一邊最多裁多少（短邊比例）
+CROP_KEEP = 0.25  # 裁完至少要留下原圖寬 / 高的這個比例，不然不裁（偵測可能有誤）
 
 
 def _strips(a: np.ndarray) -> dict[str, np.ndarray]:
@@ -142,8 +156,17 @@ def _pick_sides(bands: dict[str, dict[str, Any]], dims: dict[str, int]) -> dict[
 
 
 def detect_frame(im: Image.Image, block_rects: Iterable[Iterable[float]] = ()) -> dict[str, Any]:
-    """回傳 {"sides": {邊: 厚度（0–1 比例）}, "colors": {邊: "#rrggbb"}}，卡面外框再加上 "card": True；
-    沒有邊框時 sides 是空的。block_rects：這張圖的白色色塊（blocks.py 的 rects），和它重疊的白色色條不算邊框。"""
+    """回傳 {"sides": {邊: 厚度（0–1 比例）}, "colors": {邊: "#rrggbb"}, "crop": {邊: 裁掉的比例}, "v": 版本}，
+    卡面外框再加上 "card": True；沒有邊框時 sides 是空的、沒有 crop。
+    block_rects：這張圖的白色色塊（blocks.py 的 rects），和它重疊的白色色條不算邊框。"""
+    out = _detect(im, block_rects)
+    if out["sides"]:
+        out["crop"] = crop_insets(im, out)
+    out["v"] = VERSION
+    return out
+
+
+def _detect(im: Image.Image, block_rects: Iterable[Iterable[float]] = ()) -> dict[str, Any]:
     w, h = im.size
     if min(w, h) < 16:
         return {"sides": {}, "colors": {}}
@@ -272,3 +295,105 @@ def has_frame(frame: dict[str, Any] | None) -> bool:
     if frame.get("override") is not None:
         return bool(frame["override"])
     return bool(frame.get("sides"))
+
+
+def is_stale(frame: dict[str, Any] | None) -> bool:
+    """舊版的偵測結果（沒有卡面判斷、沒有裁切範圍）：要重新偵測。"""
+    return frame is not None and int(frame.get("v") or 1) < VERSION
+
+
+def can_crop(frame: dict[str, Any] | None) -> bool:
+    """有邊框、而且知道邊框在哪裡（偵測到的）：可以裁掉。只手動標記「有邊框」、偵測不到位置的圖不能裁。"""
+    return has_frame(frame) and bool((frame or {}).get("sides"))
+
+
+# ------------------------------------------------------------------ 裁切範圍
+def _edge(im: Image.Image, side: str, depth: int) -> np.ndarray:
+    """一邊的帶狀區域（原始解析度，RGBA），轉成「第 0 行是最外側」：(深度, 沿著邊的長度, 4)。"""
+    w, h = im.size
+    box = {"top": (0, 0, w, depth), "bottom": (0, h - depth, w, h), "left": (0, 0, depth, h), "right": (w - depth, 0, w, h)}[side]
+    a = np.asarray(im.crop(box).convert("RGBA"), dtype=np.int16)
+    if side == "bottom":
+        return a[::-1]
+    if side == "left":
+        return a.transpose(1, 0, 2)
+    if side == "right":
+        return a[:, ::-1].transpose(1, 0, 2)
+    return a
+
+
+def _uniform_until(s: np.ndarray, start: int) -> int:
+    """從第 start 行往內，第一個不是「整行一致」的行（透明的行也算邊框）。s：_edge 的結果。"""
+    n = s.shape[1]
+    mid = slice(int(0.1 * n), max(int(0.1 * n) + 1, int(0.9 * n)))  # 兩端可能是圓角，不看
+    for r in range(start, s.shape[0]):
+        row = s[r, mid]
+        if (row[:, 3] < 128).mean() >= ROW_SAME:
+            continue
+        med = np.median(row[:, :3], axis=0)
+        if (np.abs(row[:, :3] - med).max(axis=1) <= ROW_TOL).mean() < ROW_SAME:
+            return r
+    return s.shape[0]
+
+
+def _corner_run(im: Image.Image, corner: str, limit: int) -> int:
+    """從角落沿對角線往內，圓角外側（和角落同色或透明）延伸幾 px。"""
+    w, h = im.size
+    x0 = 0 if corner in ("tl", "bl") else w - limit
+    y0 = 0 if corner in ("tl", "tr") else h - limit
+    a = np.asarray(im.crop((x0, y0, x0 + limit, y0 + limit)).convert("RGBA"), dtype=np.int16)
+    if corner in ("tr", "br"):
+        a = a[:, ::-1]
+    if corner in ("bl", "br"):
+        a = a[::-1]
+    diag = a[np.arange(limit), np.arange(limit)]
+    c0 = diag[0]
+    for k in range(limit):
+        p = diag[k]
+        if (p[3] >= 128) if c0[3] < 128 else (p[3] < 128 or np.abs(p[:3] - c0[:3]).max() > 25):
+            return k
+    return limit
+
+
+def crop_insets(im: Image.Image, frame: dict[str, Any]) -> dict[str, float]:
+    """裁掉邊框的範圍：{邊: 裁掉的比例（0–1）}，只列出要裁的邊。frame：detect_frame 的結果。"""
+    w, h = im.size
+    dims = {"top": h, "bottom": h, "left": w, "right": w}
+    sides = frame.get("sides") or {}
+    card = bool(frame.get("card"))
+    scale = max(1.0, max(w, h) / MAX_SIDE)  # 色條的厚度是在縮圖上量的，誤差約 1 個縮圖像素
+    lines = {n for n, t in sides.items() if card and t < 0.01}  # 卡面的細線（其他是色條）
+    px: dict[str, int] = {}
+    for n, t in sides.items():
+        base = min(dims[n] - 1, math.ceil(t * dims[n] + (0 if n in lines else scale)))
+        depth = min(dims[n], base + max(2, round(CROP_EXTRA * dims[n])))
+        px[n] = _uniform_until(_edge(im, n, depth), base)
+    if lines:
+        limit = max(4, min(round(CROP_CORNER * min(w, h)), w, h))
+        corners = [c for c, (a, b) in CORNER_SIDES.items() if a in lines and b in lines]
+        runs = {c: _corner_run(im, c, limit) for c in corners}
+        cap = round(CROP_CARD_MAX * min(w, h))
+        for n in lines:
+            k = max((runs[c] for c in CARD_ENDS[n] if c in runs), default=0)
+            px[n] = max(px[n], min(cap, px[n] + k + 1))
+    return {n: round(px[n] / dims[n], 5) for n in SIDES if px.get(n)}
+
+
+def crop_box(crop: dict[str, float] | None, w: int, h: int) -> tuple[int, int, int, int] | None:
+    """crop_insets 的比例換成這個尺寸的裁切框 (left, top, right, bottom)；沒有要裁的、或裁完太小時回傳 None。"""
+    if not crop:
+        return None
+    l, t = round(crop.get("left", 0) * w), round(crop.get("top", 0) * h)
+    r, b = w - round(crop.get("right", 0) * w), h - round(crop.get("bottom", 0) * h)
+    if (l, t, r, b) == (0, 0, w, h) or r - l < max(16, CROP_KEEP * w) or b - t < max(16, CROP_KEEP * h):
+        return None
+    return l, t, r, b
+
+
+def crop_frame(im: Image.Image, frame: dict[str, Any] | None) -> Image.Image:
+    """裁掉邊框（匯出 / 訓練用）。舊版的偵測結果沒有裁切範圍時當場計算。"""
+    if not can_crop(frame):
+        return im
+    crop = frame.get("crop") if "crop" in frame else crop_insets(im, frame)  # type: ignore[union-attr]
+    box = crop_box(crop, *im.size)
+    return im.crop(box) if box else im

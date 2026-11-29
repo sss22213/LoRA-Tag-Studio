@@ -250,8 +250,10 @@ def detect_frames(project_id: str, force: bool = False) -> dict[str, Any]:
     """Find images with a frame around the picture: letterbox / pillarbox bars or borders of any color on one or
     more sides, also when the character overlaps the bars. Newly imported images are detected automatically; this
     scans images not checked yet (force=True re-checks all). Returns the ids with a frame. To keep frames out of the
-    trained LoRA, turn on update_project_settings(settings={"frame_tag_auto": true}) (keyword: settings.frame_tag,
-    default "border") and put that keyword in the negative prompt when generating, or remove those images."""
+    trained LoRA, turn on update_project_settings(settings={"frame_crop": true}): exports and training crop the
+    detected frame off (stored images are unchanged). A keyword alone (settings.frame_tag_auto / frame_tag, default
+    "border", used in the negative prompt) is weaker: when most images have a frame, the LoRA still draws it. Images
+    marked framed by hand without a detected frame cannot be cropped; they get the keyword when it is on."""
     return services.scan_frames(project_id, force)
 
 

@@ -586,6 +586,18 @@ def image_thumb(iid: str) -> FileResponse:
                         headers={"Cache-Control": "private, max-age=604800"})
 
 
+@router.get("/images/{iid}/cropped", operation_id="get_image_cropped", include_in_schema=False)
+def image_cropped(iid: str, size: int = Query(0, ge=0, le=4096)) -> Response:
+    """裁掉邊框後的圖（和匯出 / 訓練用的相同）；size > 0 時縮小成 WebP（審查用的縮圖）。"""
+    img = services.require_image(iid)
+    try:
+        data, ext = exporter.convert_image(img, "webp" if size else "original", size, crop=True)
+    except OSError as e:
+        raise HTTPException(404, t("msg.cannot_read_image", error=e)) from e
+    media = {".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp"}.get(ext, "application/octet-stream")
+    return Response(data, media_type=media, headers={"Cache-Control": "private, max-age=86400"})
+
+
 @router.patch("/projects/{pid}/images/{iid}", operation_id="update_image_caption",
               summary="Replace an image's tags and/or natural-language caption")
 def update_image(pid: str, iid: str, body: ImageUpdate) -> dict[str, Any]:
@@ -603,10 +615,13 @@ def scan_blocks(pid: str, body: BlockScanRequest) -> dict[str, Any]:
 @router.post("/projects/{pid}/frames/scan", operation_id="detect_frames",
              summary="Detect frames around the picture (letterbox / pillarbox bars or borders of any color, also "
                      "when a character overlaps them) in the project's images. Images with a frame get the "
-                     "project's frame_tag at the end of the caption when frame_tag_auto is on",
+                     "project's frame_tag at the end of the caption when frame_tag_auto is on; with frame_crop on, "
+                     "the frame is cropped off in exports and training instead",
              description="Returns per scan {scanned, total, with_frame, ids, unscanned}; each image's frame = "
-                         "{sides: {top|bottom|left|right: thickness 0–1}, colors: {side: '#rrggbb'}, override}. "
-                         "White bars that are white blocks (covering other people) are left to detect_white_blocks.")
+                         "{sides: {top|bottom|left|right: thickness 0–1}, colors: {side: '#rrggbb'}, card, "
+                         "crop: {side: fraction cropped off}, v, override}. Images checked by an older version are "
+                         "re-checked by a scan without force. White bars that are white blocks (covering other "
+                         "people) are left to detect_white_blocks.")
 def scan_frames(pid: str, body: BlockScanRequest) -> dict[str, Any]:
     return services.scan_frames(pid, body.force)
 

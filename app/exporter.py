@@ -15,9 +15,10 @@ from PIL import Image
 
 from . import db, storage
 from .config import settings
-from .pipeline import caption_for
+from .pipeline import caption_for, crops_frame
 from .i18n import t, tr
 from .profiles import lora_type_name, profile_view, normalize_settings
+from .tagging.frames import crop_frame
 from .tagging.postprocess import policy_flag, training_hints
 
 EXPORT_FORMATS = ("civitai", "kohya", "jsonl")
@@ -35,14 +36,16 @@ def slugify(text: str, fallback: str = "") -> str:
 
 
 def convert_image(img: dict[str, Any], image_format: str, max_side: int,
-                  edit: Callable[[Image.Image], Image.Image] | None = None) -> tuple[bytes, str]:
-    """edit：存檔前再改一下圖（縮小、轉色彩模式之後）。"""
+                  edit: Callable[[Image.Image], Image.Image] | None = None, crop: bool = False) -> tuple[bytes, str]:
+    """edit：存檔前再改一下圖（縮小、轉色彩模式之後）。crop：先裁掉偵測到的邊框（見 pipeline.crops_frame）。"""
     src = storage.image_path(img)
     target = IMAGE_FORMATS.get(image_format)
-    if target is None and not max_side and edit is None:
+    if target is None and not max_side and edit is None and not crop:
         return src.read_bytes(), src.suffix.lower()
     im = Image.open(src)
     im.load()
+    if crop:
+        im = crop_frame(im, img.get("frame"))
     if max_side and max(im.size) > max_side:
         im.thumbnail((max_side, max_side), Image.LANCZOS)
     fmt, ext = target or ({".png": "PNG", ".jpg": "JPEG", ".webp": "WEBP"}[src.suffix.lower()], src.suffix.lower())
@@ -178,7 +181,7 @@ def export_dataset(
                 stem, k = f"{base}_{k}", k + 1
             used.add(stem.lower())
 
-            data, ext = convert_image(img, image_format, max_side)
+            data, ext = convert_image(img, image_format, max_side, crop=crops_frame(img, s))
             caption = caption_for(img, s)
             # 圖片已壓縮過，直接存放較快
             zf.writestr(zipfile.ZipInfo(f"{folder}{stem}{ext}", date_time=time.localtime()[:6]), data,

@@ -285,7 +285,10 @@ def ensure_awake() -> None:
 # ---------------------------------------------------------------- Claude
 _anthropic_client = None
 _anthropic_lock = threading.Lock()
-_FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+# 支援伺服器端 refusal fallback 的模型（Claude Haiku 5.5 沒有伺服器端 fallback）
+_FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+# 不支援 effort 參數的舊模型（Haiku 4.5、Sonnet 4.5、Claude 4 / 4.1、Claude 3）；Claude Haiku 5.5 起都支援
+_NO_EFFORT = re.compile(r"^claude-(3|haiku-4|sonnet-4-5|(opus|sonnet)-4-(0|1|\d{8}))")
 
 
 def _anthropic():
@@ -303,7 +306,7 @@ def _caption_anthropic(image: Image.Image, system: str, prompt: str) -> str:
 
     model = settings.anthropic_model
     kwargs: dict[str, Any] = {}
-    if "haiku" not in model:
+    if not _NO_EFFORT.match(model):
         kwargs["output_config"] = {"effort": settings.anthropic_effort}
     if model in _FALLBACK_MODELS:
         # 伺服器端 fallback：主模型拒答時自動改由其他模型接手

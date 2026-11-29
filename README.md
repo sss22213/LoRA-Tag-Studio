@@ -8,6 +8,7 @@ A self-hosted tool that turns a folder of images into a LoRA training dataset. I
 - **Two taggers**: WD14 (SmilingWolf v3, ONNX, CPU or GPU) for Danbooru tags, and a VLM (Ollama, JoyCaption, Claude or any OpenAI-compatible endpoint) for natural-language descriptions. JoyCaption's Danbooru mode can also add to or replace the WD14 tags.
 - **NSFW support**: WD14 outputs NSFW tags unfiltered, rating tags are converted per base model, there is an explicit-description mode for VLMs, and an optional uncensored JoyCaption service.
 - **Web UI**: drag-and-drop folders or zips, gallery filters, a tag editor (drag to reorder, autocomplete), tag statistics, bulk add / remove / replace, trait pruning for character LoRAs, and a blacklist.
+- **Frames and white blocks**: finds letterbox / pillarbox bars, borders, game card frames and white masking blocks, so the LoRA does not learn them. Frames can be cropped off in exports and training (with a grid to review the cropped images first); blocks get a keyword to put in the negative prompt.
 - **waifu2x upscaling and denoising**: images whose short side is too small are upscaled before training, so the LoRA does not learn blur, and JPEG noise can be removed without changing the size. Originals are kept and can be restored.
 - **Character finder**: pick one character out of a pile of images by comparing them with a few reference images (CCIP), then download the picks or import them into a project.
 - **Civitai cloud training**: upload images and captions, get a Buzz estimate, start training after you confirm, follow the progress, and download the LoRA of every epoch (Civitai Orchestration API).
@@ -124,11 +125,11 @@ The full guide for each base model (example captions, Civitai training settings,
 
 ## White masking blocks
 
-If you covered other people with white rectangles so that only one person is left, the rectangles are not in the captions, so the LoRA learns them and draws them when you generate.
+If you covered other people with white rectangles so that only one person is left, the rectangles are not in the captions, so the LoRA learns them and draws them when you generate. White blocks share the "▣ Frames / blocks" menu in the gallery toolbar with [frames](#frames-bars-borders-and-card-frames-around-the-picture), but detection and keywords stay separate: blocks are mostly in the middle of the picture (covering the people next to the character), so they cannot be cropped and get a keyword (`white rectangle`) instead, while frames sit around the edges and can be cropped off.
 
-- **Detection**: runs automatically on import. For older projects, use "▭ White blocks" → "Detect white blocks" in the gallery toolbar once. Images with blocks show ▭ in the top-right corner of their card.
+- **Detection**: runs automatically on import. For older projects, use "▣ Frames / blocks" → "Detect frames and white blocks" in the gallery toolbar once (frames and blocks are detected together). Images with blocks show ▭ in the top-right corner of their card.
 - **One-click keyword**: "Add “white rectangle” to the … images with blocks" in the same menu, or Settings → Tag format / rating → "Add a keyword to images with white blocks". The keyword (default `white rectangle`, editable) is appended to the caption of those images. It is added when the caption is built, so re-tagging does not remove it and turning it off takes effect immediately. After training, put the keyword in the negative prompt to keep the blocks out of your generations.
-- **Find and act on them**: "Show only images with blocks", "Select the … images with blocks" (then use the bulk bar to add tags or delete them), "Delete the … images with blocks".
+- **Find and act on them**: after "Show only images with blocks", "Select" and "Delete" in the same menu act on the images with blocks (with no filter, they act on images with a frame or blocks). After selecting, you can add tags or delete them from the bulk bar.
 - **Wrong detection**: the "▭ Has white block / No white block" button at the top of the editor overrides the result, and ↺ goes back to the detected value. Re-running detection keeps manual overrides.
 - When training on Civitai, the keyword is removed from the sample prompts and added to the sample negative prompt.
 - How it works: it looks for almost pure white (RGB ≥ 248) rectangles covering at least 4% of the image; textured white walls and blown-out windows are usually not detected.
@@ -136,22 +137,29 @@ If you covered other people with white rectangles so that only one person is lef
 
 ## Frames (bars, borders and card frames around the picture)
 
-A frame around the picture is learned into the LoRA when the caption does not name it, and then it shows up when you generate. This covers letterbox bars at the top and bottom, pillarbox bars at the sides, borders of any color (including white), and the thin outline with rounded corners around game card art.
+A frame around the picture is learned into the LoRA, and then it shows up when you generate. This covers letterbox bars at the top and bottom, pillarbox bars at the sides, borders of any color (including white), and the thin outline with rounded corners around game card art. A keyword in the caption only ties the frame to that keyword. When most images have a frame (for example a character drawn from game cards), the LoRA still learns the frame as part of the character, and a negative prompt does not fully remove it. Crop the frames off in that case.
 
-- **Detection**: runs automatically on import. Images imported before this feature are checked in the background when you open the project; you can also run "▣ Frames" → "Detect frames" in the gallery toolbar. Images with a frame show ▣ in the top-right corner of their card; hover it to see which sides have a frame and how thick each one is (card frames show "card frame (rounded corners)" instead).
+- **Detection**: runs automatically on import. Images imported before this feature are checked in the background when you open the project; you can also run "▣ Frames / blocks" → "Detect frames and white blocks" in the gallery toolbar. Images with a frame show ▣ in the top-right corner of their card; hover it to see which sides have a frame and how thick each one is (card frames show "card frame (rounded corners)" instead).
 - **What it finds**: frames of any color, on one side, top and bottom, left and right, two adjacent sides (an L shape), or all four sides. It also finds stylized shots where the character overlaps the top or bottom bars, even when most of a bar is covered.
-- **Card frames**: the thin outline with rounded corners around game card art is detected too, including cards with transparent rounded corners and cards cropped on one side. Images that were checked before card frame detection was added keep their old result: run "▣ Frames" → "Re-detect all images" once to find card frames in them (manual marks are kept).
-- **One-click keyword**: use the same menu, or Settings → Tag format / rating → "Add a keyword to images with a frame". The default keyword is `border`. You can change it, for example to `letterboxed`, and separate several keywords with commas. As with white blocks, the keyword is added when the caption is built, so re-tagging does not remove it. After training, put the keyword in the negative prompt.
-- **Find, act on, and fix them**: this works the same as for white blocks. The menu can show only, select, or delete the images with a frame. When detection is wrong, use "▣ Has frame / No frame" at the top of the editor, and ↺ to go back to the detected value.
-- When training on Civitai or locally, the keyword is removed from the sample prompts and added to the sample negative prompt. Upscaling or restoring an image does not change the result.
-- **Frames are not cropped automatically**: in stylized shots the character often overlaps the bars, so cropping would cut off hair or body.
+- **Card frames**: the thin outline with rounded corners around game card art is detected too, including cards with transparent rounded corners and cards cropped on one side. Results from an older version of the detection (without card frames or crop areas) are re-checked automatically when you open the project; manual marks are kept.
+- **Crop frames off (recommended)**: use "▣ Frames / blocks" → "Crop frames off in exports and training", or turn on the same option in Settings → Tag format / rating.
+  - Images are cropped only for zip exports, Civitai uploads and local training (AI Toolkit). Stored images stay unchanged, and you can turn it off at any time. Train the LoRA again after turning it on or off.
+  - Bars are cropped to their inner edge, together with a separator line right next to them. Card frames lose the thin line, the white inner border and the rounded corners, so no rounded corner is left. Cards show ▣✂; hover it to see how much is cropped on each side. In the editor, the dashed box is what is kept, and the dimmed area outside it is cropped off.
+  - **Review the cropped images**: "▣ Frames / blocks" → "Review the cropped images" shows a grid of the images exports and training will use, with the original size → cropped size (you can preview this before turning cropping on). Click one to open it in the editor as cropped; the button in the top-left corner or the C key switches between the original and the cropped image, and ← → moves to the next one. Mark a wrong crop as "No frame" so it is not cropped, or delete the image; the review grid updates when you close the editor.
+  - Cropped images get no frame keyword. Tags that describe the frame are dropped too: `border`, `black border`, `pillarboxed`, `letterboxed`, `rounded corners`, and `card (medium)` for card frames. So are sentences that mention pillarbox or letterbox.
+  - When the character overlaps a bar, the part on the bar is cropped off with it.
+  - Images marked framed by hand, with no detected frame, are not cropped. They get the keyword when it is on.
+- **One-click keyword**: use the same menu, or Settings → Tag format / rating → "Add a keyword to images with a frame". The default keyword is `border`. You can change it, for example to `letterboxed`, and separate several keywords with commas. As with white blocks, the keyword is added when the caption is built, so re-tagging does not remove it. Put the keyword in the negative prompt when you generate. This is enough when only a few images have a frame; when most do, crop the frames off instead.
+- **Find, act on, and fix them**: this works the same as for white blocks. After "Show only images with a frame", "Select" and "Delete" act on the images with a frame. When detection is wrong, use "▣ Has frame / No frame" at the top of the editor, and ↺ to go back to the detected value.
+- When training on Civitai or locally, the keyword is removed from the sample prompts. With the keyword or cropping on, it is also added to the sample negative prompt. Upscaling or restoring an image does not change the result or the crop area (the crop area is stored as fractions).
 - **Not counted as frames**:
   - White bars that are white blocks (covering other people) at the edge: these count as white blocks.
   - 1 px lines without rounded corners: common at the edges of video frames.
   - Walls or doors in the scene: these have gradients or texture, or differ in color between the left and right sides.
 - **May be missed**: bars with film grain, and bars that are covered too much. You can mark these manually.
 - How it works: on each side it looks for a bar that starts at the edge, has one color, and ends in a straight line. A bar on one side alone must be perfectly flat. Bars in pairs (top and bottom, left and right, or two adjacent sides) must be the same color. For card frames, it looks for a thin line of one color in the outer 1–3 rows on every side, plus rounded corners (the corner outside the line is another color, or transparent).
-- API: `POST /api/projects/{id}/frames/scan` (`{"force": true}` re-detects all images); MCP: `detect_frames`; settings `frame_tag_auto` / `frame_tag`. Each image has `frame` = `{sides: {top|bottom|left|right: thickness 0–1}, colors, card, override}` (`null` = not checked yet), plus `has_frame` and `frame_tag_applied`.
+- How the crop area is found: for bars, it starts at the detected inner edge and keeps going through rows of one color (separator lines, shadows; at most 1.5% more). For card frames, it takes the thin line plus the inner rows of one color, and adds the length of the rounded corner along the diagonal (at most 6% of the short side). Nothing is cropped if less than 25% of the width or height would be left.
+- API: `POST /api/projects/{id}/frames/scan` (no body = images not checked yet and older results; `{"force": true}` re-detects all images); MCP: `detect_frames`; settings `frame_crop` / `frame_tag_auto` / `frame_tag`. Each image has `frame` = `{sides: {top|bottom|left|right: thickness 0–1}, colors, card, crop: {side: fraction cropped off}, v, override}` (`null` = not checked yet), plus `has_frame`, `frame_tag_applied`, `frame_cropped` (cropped in exports and training), `frame_stale` (an older result that will be re-checked), `cropped_url` (the cropped image, the same as in exports; add `&size=360` for a WebP thumbnail) and `cropped_size` (the cropped width and height).
 
 ## Upscaling and denoising (waifu2x)
 
@@ -258,6 +266,7 @@ Your logged-in **Claude Code** (`claude`) or **OpenAI Codex** (`codex`) can writ
   CODEX_CREDS_DIR=/home/<you>/.codex
   ```
   The image installs the Claude Code CLI; Codex's executable comes from the mounted `~/.codex`. Both folders are mounted read-write so the login can be refreshed, and the CLIs run as the owner of those folders, so the files stay yours.
+- **Models**: the Claude menu offers the aliases `sonnet` (default), `opus`, `haiku` and `fable`, which the CLI maps to the latest models; the menu shows the current ones (Sonnet 5.5, Opus 5.5, Haiku 5.5, Fable 5.2). The Codex menu lists the models your account can use, in Codex's order (models that cannot read images are left out). That list comes from Codex's own cache, which the app refreshes in the background with `codex debug models` (it only fetches the catalog and uses no quota) when it is more than 6 hours old, so new models show up without opening Codex. Set `CLAUDE_MODELS` / `CODEX_MODELS` to choose the list yourself.
 - **Safety**: Claude runs with every tool off (`--tools ""`) and `--safe-mode` (no hooks, MCP servers, plugins or CLAUDE.md from your settings); Codex runs with a read-only sandbox, its built-in tools off and `--ignore-user-config`. They only see the image and the prompt.
 - Claude and Codex may refuse adult content; refused images are marked as failed. Use JoyCaption for NSFW datasets.
 - API: `POST /api/projects/{id}/ai-tag` (`engine`, `model`, `content`, `tag_mode`, `ids`, `only_untagged`), `POST /api/projects/{id}/refine` (`engine`, `model`, `target`, `instructions`, `ids`), `POST /bulk` with `undo_refine`; `GET /api/system` → `cli` shows whether each CLI is installed and logged in, and its models. MCP tools `tag_with_claude_or_codex` and `refine_captions`.
@@ -467,9 +476,9 @@ When `API_KEY` is set, every `/api` and `/mcp` request needs `Authorization: Bea
 | `VLM_BACKEND` | `openai` | `openai` (OpenAI-compatible) / `anthropic` / `none` |
 | `VLM_BASE_URL` / `VLM_MODEL` / `VLM_API_KEY` | Ollama | OpenAI-compatible endpoint |
 | `VLM_TIMEOUT` | `180` | VLM request timeout in seconds |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` / `ANTHROPIC_EFFORT` | –, `claude-opus-5-5`, `low` | Used with `VLM_BACKEND=anthropic` (server-side refusal fallback enabled) |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` / `ANTHROPIC_EFFORT` | –, `claude-opus-5-5`, `low` | Used with `VLM_BACKEND=anthropic`. Server-side refusal fallback is on for Fable 5.2 / 5.1, Opus 5.5 / 5 and Sonnet 5.5; effort is not sent to Haiku 4.5 and older models |
 | `CLAUDE_CREDS_DIR` / `CODEX_CREDS_DIR` | – | Host folders of your logged-in Claude Code / Codex (`/home/<you>/.claude`, `/home/<you>/.codex`), see [Claude / Codex](#claude--codex-your-subscription) |
-| `CLAUDE_MODELS` / `CODEX_MODELS` / `CLI_EFFORT` | `sonnet,opus,haiku,fable` / from Codex's model list / `low` | Models offered for Claude / Codex and their reasoning effort |
+| `CLAUDE_MODELS` / `CODEX_MODELS` / `CLI_EFFORT` | `sonnet,opus,haiku,fable` / from Codex's model list / `low` | Models offered for Claude / Codex and their reasoning effort. The CLI maps the Claude aliases to the latest models (currently Sonnet 5.5, Opus 5.5, Haiku 5.5 and Fable 5.2, shown in the menu); full names such as `claude-opus-5-5` also work. The Codex list depends on your account and is refreshed in the background with `codex debug models` when it is more than 6 hours old |
 | `ALLOW_PRIVATE_URLS` | `0` | Allow private network addresses in "Import from URL" (off to prevent SSRF) |
 | `MAX_UPLOAD_MB` | `2048` | Largest single uploaded file in MB (a zip counts as one file; any number of files per upload; `0` = no limit) |
 | `AITOOLKIT_URL` | `http://aitoolkit:8675` in Docker Compose, empty otherwise | Local training: address of the AI Toolkit service. Without Docker it must be set (for example `http://localhost:8675`), otherwise the Training page always says it is not set up |
@@ -519,7 +528,7 @@ app/
     refine.py        Correcting existing tags and captions with Claude / Codex
     postprocess.py   Thresholds, ordering, pruning groups, blacklist, caption assembly
     blocks.py        Detection of white masking blocks
-    frames.py        Detection of frames (letterbox / pillarbox bars, borders)
+    frames.py        Frame detection (letterbox / pillarbox bars, borders, card frames) and crop areas
 web/                 Web UI (plain HTML / CSS / JS, no build step)
 docker/
   joycaption.Dockerfile  vLLM image for JoyCaption

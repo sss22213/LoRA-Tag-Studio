@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import fnmatch
 import io
+import json
 import ipaddress
 import shutil
 import socket
 import subprocess
+import zlib
 from collections import Counter
 from pathlib import PurePosixPath
 from typing import Any, Iterable
@@ -19,11 +21,11 @@ from . import db, jobs, storage
 from concurrent.futures import ThreadPoolExecutor
 
 from .config import settings
-from .pipeline import block_tags, caption_for, config_problem, frame_tags
+from .pipeline import block_tags, caption_for, config_problem, crops_frame, frame_tags
 from .i18n import t, tr
 from .profiles import PROFILES, default_settings, normalize_settings, profile_name
 from .tagging.blocks import detect_white_blocks, has_blocks
-from .tagging.frames import detect_frame, has_frame
+from .tagging.frames import can_crop, crop_box, detect_frame, has_frame, is_stale
 from .tagging.postprocess import (
     apply_filters,
     count_tokens_estimate,
@@ -66,6 +68,8 @@ def image_out(img: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         "frame": img.get("frame"),  # 邊框偵測結果：sides = 各邊的厚度（比例），null = 尚未偵測
         "has_frame": has_frame(img.get("frame")),
         "frame_tag_applied": bool(frame_tags(img, s)),  # caption 已加上邊框關鍵字
+        "frame_cropped": crops_frame(img, s),  # 匯出 / 訓練時會裁掉邊框（範圍：frame.crop）
+        "frame_stale": is_stale(img.get("frame")),  # 舊版的偵測結果，開啟專案時會自動重新偵測
         "upscale": img.get("upscale"),  # waifu2x 放大 / 降噪紀錄（含原圖尺寸），null = 沒處理過
         # 上次用 Claude / Codex 修正的紀錄（可以還原），null = 沒修正過
         "refined": ({k: prev.get(k) for k in ("engine", "model", "changes", "kind", "at")}
@@ -74,7 +78,21 @@ def image_out(img: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
         "flag": policy_flag(img["tags"], img.get("rating"), img.get("nl_caption") or ""),
         "image_url": f"/api/images/{img['id']}/file?v={int(img['updated_at'])}",
         "thumb_url": f"/api/images/{img['id']}/thumb?v={int(img['updated_at'])}",
+        **_cropped(img),
     }
+
+
+def _cropped(img: dict[str, Any]) -> dict[str, Any]:
+    """裁掉邊框後的樣子（不論專案有沒有開啟裁掉邊框，都可以預覽）：cropped_url = 匯出 / 訓練時實際使用的圖，
+    cropped_size = 裁切後的 [寬, 高]（舊版的偵測結果還不知道範圍時是 null）。不能裁的圖兩個都是 null。"""
+    frame = img.get("frame")
+    if not can_crop(frame):
+        return {"cropped_url": None, "cropped_size": None}
+    crop = frame.get("crop")  # type: ignore[union-attr]
+    box = crop_box(crop, img["width"] or 0, img["height"] or 0)
+    sig = zlib.crc32(json.dumps(crop, sort_keys=True).encode()) if crop else 0  # 範圍改變時網址跟著變（避免瀏覽器快取）
+    return {"cropped_url": f"/api/images/{img['id']}/cropped?v={int(img['updated_at'])}-{sig}",
+            "cropped_size": [box[2] - box[0], box[3] - box[1]] if box else None}
 
 
 def _is_lossy(img: dict[str, Any]) -> bool:
@@ -243,11 +261,11 @@ def scan_blocks(pid: str, force: bool = False) -> dict[str, Any]:
 
 
 def scan_frames(pid: str, force: bool = False) -> dict[str, Any]:
-    """偵測邊框（上下 / 左右黑邊、任何顏色的色條）。預設只偵測還沒偵測過的圖片（新匯入的圖片會自動偵測）；
-    force 重新偵測全部，保留手動標記。還沒偵測過白色色塊的圖片會一起偵測（貼邊的白色色塊不算邊框）。"""
+    """偵測邊框（上下 / 左右黑邊、任何顏色的色條、卡面外框）。預設只偵測還沒偵測過的圖片和舊版的偵測結果
+    （新匯入的圖片會自動偵測）；force 重新偵測全部，保留手動標記。還沒偵測過白色色塊的圖片會一起偵測（貼邊的白色色塊不算邊框）。"""
     require_project(pid)
     imgs = db.list_images(pid)
-    todo = [i for i in imgs if force or i.get("frame") is None]
+    todo = [i for i in imgs if force or i.get("frame") is None or is_stale(i.get("frame"))]
 
     def scan(img: dict[str, Any]) -> None:
         fields: dict[str, Any] = {}

@@ -26,7 +26,7 @@ from .civitai import LR_SCHEDULERS, OPTIMIZERS, default_negative, default_sample
 from .config import settings
 from .exporter import convert_image, dataset_images, slugify
 from .i18n import get_lang, t, use_lang
-from .pipeline import caption_for
+from .pipeline import caption_for, crops_frame
 from .profiles import normalize_settings
 from .services import BadRequest, NotFound
 from .tagging.postprocess import policy_flag, split_tags, training_hints
@@ -393,7 +393,7 @@ def _write_snapshot(p: dict[str, Any], params: dict[str, Any], dest: Path) -> di
     for k, img in enumerate(images):
         # 不需要縮小的圖直接複製原檔，不重新壓縮
         big = max_side and max(img["width"] or 0, img["height"] or 0) > max_side
-        data, ext = convert_image(img, "jpg" if big else "original", max_side if big else 0)
+        data, ext = convert_image(img, "jpg" if big else "original", max_side if big else 0, crop=crops_frame(img, s))
         (dest / f"{k:05d}{ext}").write_bytes(data)
         (dest / f"{k:05d}.txt").write_text(caption_for(img, s) + "\n", encoding="utf-8")
     return {"count": len(images), "excluded": excluded, "samples": default_samples(images, s), "negative": default_negative(s),

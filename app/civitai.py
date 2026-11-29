@@ -28,7 +28,7 @@ from . import db
 from .config import settings
 from .exporter import convert_image, dataset_images
 from .i18n import get_lang, t, use_lang
-from .pipeline import caption_for, extra_tags
+from .pipeline import caption_for, crops_frame, extra_tags
 from .profiles import PROFILES
 from .tagging.postprocess import canon, split_tags, training_hints
 
@@ -383,7 +383,7 @@ def default_samples(images: list[dict[str, Any]], s: dict[str, Any], n: int = 3)
 def default_negative(s: dict[str, Any]) -> str:
     """範例圖的負面提示：底模的預設，開啟色塊 / 邊框關鍵字時再加上它，讓範例圖不出現白色色塊和邊框。"""
     parts = [PROFILES[s["profile"]]["a1111"]["negative"]] + ([s["block_tag"]] if s.get("block_tag_auto") else []) \
-        + ([s["frame_tag"]] if s.get("frame_tag_auto") else [])
+        + ([s["frame_tag"]] if s.get("frame_tag_auto") or s.get("frame_crop") else [])
     return ", ".join(p for p in parts if p)
 
 
@@ -836,15 +836,17 @@ def _copy_mark(k: int) -> Any:
 
 
 def _upload_one(img: dict[str, Any], max_side: int, use_cache: bool = True,
-                copy: int = 0) -> tuple[str | None, str | None, bool]:
-    """copy > 0：內容相同的第 copy + 1 份，上傳稍微不同的版本（見 _copy_mark）。"""
+                copy: int = 0, crop: bool = False) -> tuple[str | None, str | None, bool]:
+    """copy > 0：內容相同的第 copy + 1 份，上傳稍微不同的版本（見 _copy_mark）。crop：裁掉邊框再上傳。"""
     # blob 屬於上傳它的帳號，快取的 key 要包含金鑰指紋，換帳號就會重新上傳
     account = hashlib.sha256(settings.civitai_api_key.encode()).hexdigest()[:12]
     key = f"{account}:{img['sha1']}:{UPLOAD_FORMAT[0]}:{max_side}" + (f":copy{copy}" if copy else "")
+    if crop:  # 裁切範圍不同就是不同的圖（重新偵測後範圍可能改變）
+        key += ":crop" + json.dumps((img.get("frame") or {}).get("crop"), sort_keys=True)
     cached = db.civitai_blob_get(key) if use_cache else None
     if cached:
         return cached, None, True
-    data, _ = convert_image(img, UPLOAD_FORMAT[0], max_side, edit=_copy_mark(copy) if copy else None)
+    data, _ = convert_image(img, UPLOAD_FORMAT[0], max_side, edit=_copy_mark(copy) if copy else None, crop=crop)
     blob_id, blocked = upload_blob(data, UPLOAD_FORMAT[1])
     if blob_id:
         db.civitai_blob_put(key, blob_id)
@@ -885,7 +887,8 @@ def _prepare_body(prep: Prep, project: dict[str, Any], s: dict[str, Any], images
     def upload_all(jobs: list[tuple[dict[str, Any], int]]) -> dict[str, tuple[str | None, str | None, bool]]:
         out: dict[str, tuple[str | None, str | None, bool]] = {}
         with ThreadPoolExecutor(UPLOAD_WORKERS) as pool:
-            futures = {pool.submit(_upload_one, img, max_side, use_cache, copy): img["id"] for img, copy in jobs}
+            futures = {pool.submit(_upload_one, img, max_side, use_cache, copy, crops_frame(img, s)): img["id"]
+                       for img, copy in jobs}
             try:
                 # 傳完幾張就算幾張：一張特別慢時，進度不會停在它前面
                 for fut in as_completed(futures):

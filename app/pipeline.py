@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from PIL import Image
@@ -10,8 +11,8 @@ from .i18n import t
 from .profiles import default_settings, normalize_settings
 from .tagging import vlm
 from .tagging.blocks import has_blocks
-from .tagging.frames import has_frame
-from .tagging.postprocess import (build_caption, count_tokens_estimate, select_tags, split_tags, top_rating,
+from .tagging.frames import can_crop, has_frame
+from .tagging.postprocess import (build_caption, canon, count_tokens_estimate, select_tags, split_tags, top_rating,
                                   vlm_tag_groups)
 from .tagging.wd14 import get_tagger
 
@@ -86,13 +87,39 @@ def tag_pil(im: Image.Image, s: dict[str, Any], prev: dict[str, Any] | None = No
     }
 
 
+# 描述邊框的標籤 / 句子：邊框裁掉後就不該留在 caption 裡
+FRAME_TAG_RE = re.compile(r"^(?:[a-z]+ )?border$|^(?:letterboxed|pillarboxed|rounded corners|framed)$")
+FRAME_NL_RE = re.compile(r"\b(?:pillarbox|letterbox)\w*", re.I)
+
+
 def caption_for(img: dict[str, Any], s: dict[str, Any]) -> str:
     raw = img.get("raw") or {}
     # 分級標籤要放在「人數 + 角色 / 作品 / 畫師」之後的底模，需要知道哪些標籤屬於這些類別
     vlm = vlm_tag_groups(raw, s)
     chars = [n for n, _ in raw.get("character", [])] + vlm["character"] + vlm["copyright"] + vlm["artist"]
-    return build_caption(s, img.get("tags") or [], img.get("nl_caption") or "", img.get("rating"), chars,
-                         extra_tags(img, s))
+    tags, nl = img.get("tags") or [], img.get("nl_caption") or ""
+    if crops_frame(img, s):
+        tags, nl = drop_frame_words(tags, nl, s, bool((img.get("frame") or {}).get("card")))
+    return build_caption(s, tags, nl, img.get("rating"), chars, extra_tags(img, s))
+
+
+def crops_frame(img: dict[str, Any], s: dict[str, Any]) -> bool:
+    """專案開啟「裁掉邊框」、而且這張圖的邊框位置已知：匯出 / 訓練時會裁掉邊框。"""
+    return bool(s.get("frame_crop")) and can_crop(img.get("frame"))
+
+
+def drop_frame_words(tags: list[str], nl: str, s: dict[str, Any], card: bool = False) -> tuple[list[str], str]:
+    """邊框裁掉後，拿掉描述邊框的標籤（border、pillarboxed…、邊框關鍵字；卡面再拿掉 card (medium)）和句子。"""
+    own = {canon(k).lower() for k in split_tags(s.get("frame_tag"))}
+
+    def is_frame(tag: str) -> bool:
+        c = canon(tag).lower()
+        return c in own or bool(FRAME_TAG_RE.match(c)) or (card and c == "card (medium)")
+
+    if FRAME_NL_RE.search(nl):
+        parts = re.split(r"(?<=[.!?])\s+", nl)
+        nl = " ".join(p for p in parts if not FRAME_NL_RE.search(p))
+    return [tg for tg in tags if not is_frame(tg)], nl
 
 
 def block_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:
@@ -101,8 +128,10 @@ def block_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:
 
 
 def frame_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:
-    """有邊框、且專案開啟「自動加入邊框關鍵字」時要加的標籤。"""
-    return split_tags(s.get("frame_tag")) if s.get("frame_tag_auto") and has_frame(img.get("frame")) else []
+    """有邊框、且專案開啟「自動加入邊框關鍵字」時要加的標籤。邊框會被裁掉的圖不加（圖裡已經沒有邊框）。"""
+    if not s.get("frame_tag_auto") or not has_frame(img.get("frame")) or crops_frame(img, s):
+        return []
+    return split_tags(s.get("frame_tag"))
 
 
 def extra_tags(img: dict[str, Any], s: dict[str, Any]) -> list[str]:

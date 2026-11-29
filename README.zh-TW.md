@@ -8,6 +8,7 @@
 - **兩種標註器**：WD14（SmilingWolf v3，ONNX，CPU / GPU）產生 Danbooru 標籤；VLM（Ollama / JoyCaption / Claude / 任何 OpenAI 相容端點）產生自然語言描述，也可以用 JoyCaption 的 Danbooru 模式補充或取代標籤。
 - **支援 NSFW**：WD14 完整輸出 NSFW 標籤、各底模分級標籤自動換算、VLM 露骨描述模式、可選的無審查 JoyCaption 服務。
 - **WebUI**：拖放上傳資料夾 / zip、圖庫篩選、標籤編輯（拖曳排序、自動完成）、標籤統計、批次加入 / 移除 / 取代、角色特徵修剪、黑名單。
+- **邊框與白色色塊**：找出上下 / 左右的黑邊色條、邊框、遊戲卡面外框和遮擋用的白色色塊，避免 LoRA 學進去。邊框可以在匯出和訓練時裁掉（裁切結果可以先一張張檢查），色塊則加上關鍵字，生成時放進負面提示。
 - **waifu2x 放大與降噪**：短邊太小的圖先放大再訓練，LoRA 才不會學到模糊；也可以只去掉 JPEG 雜訊、不改尺寸。原圖會保留，可以還原。
 - **角色篩選**：給幾張參考圖，用 CCIP 從一堆圖片挑出某個角色，挑好的圖可以下載或匯入專案。
 - **直接送到 Civitai 雲端訓練**：上傳圖片與 caption、試算 Buzz、確認後開始訓練、查看進度，並下載每個 epoch 的 LoRA（Civitai Orchestration API）。
@@ -124,11 +125,11 @@ docker compose --profile vlm --profile joycaption down
 
 ## 白色色塊（遮擋其他人的白色矩形）
 
-為了讓畫面只剩一個人而用白色矩形蓋掉其他人時，caption 沒寫到的色塊會被學進 LoRA，生成時也會畫出來。
+為了讓畫面只剩一個人而用白色矩形蓋掉其他人時，caption 沒寫到的色塊會被學進 LoRA，生成時也會畫出來。白色色塊和[邊框](#邊框畫面周圍的黑邊色條卡面外框)共用圖庫工具列的「▣ 邊框 / 色塊」選單，偵測和關鍵字各自分開：色塊大多在畫面中間（遮住旁邊的人），裁不掉，所以用關鍵字（`white rectangle`）處理；邊框在四周，可以直接裁掉。
 
-- **偵測**：匯入時自動偵測；舊專案用圖庫工具列的「▭ 白色色塊」→「偵測白色色塊」補偵測一次。有色塊的圖片卡片右上角會顯示 ▭。
+- **偵測**：匯入時自動偵測；舊專案用「▣ 邊框 / 色塊」→「偵測邊框和白色色塊」補偵測一次（邊框和色塊一起偵測）。有色塊的圖片卡片右上角會顯示 ▭。
 - **一鍵加入關鍵字**：同一個選單的「一鍵加入關鍵字」，或設定 →「標籤格式 / 分級」的「有白色色塊的圖片加上關鍵字」。有色塊的圖片會在 caption 最後加上關鍵字（預設 `white rectangle`，可修改）；因為是在組 caption 時加上，重新標註也不會消失，關閉後立即恢復。訓練完成後，生成時把這個關鍵字放進負面提示即可去掉色塊。
-- **找出、批次處理**：「只顯示有色塊的圖」、「選取有色塊的圖」（再用批次工具列加標籤或刪除）、「刪除有色塊的圖」。
+- **找出、批次處理**：「只顯示有色塊的圖」之後，「選取」和「刪除」的對象就是有色塊的圖（沒有篩選時是有邊框或色塊的圖）；選取後可以再用批次工具列加標籤或刪除。
 - **誤判修正**：編輯器上方的「▭ 有白色色塊／沒有白色色塊」按鈕可手動標記，↺ 改回偵測結果；重新偵測會保留手動標記。
 - 送 Civitai 訓練時，範例提示會去掉這個關鍵字，並把它加進範例的負面提示。
 - 偵測方式：找出幾乎純白（RGB ≥ 248）、面積至少 4% 的矩形；有紋理的白牆、過曝窗戶通常不會被當成色塊。
@@ -136,22 +137,29 @@ docker compose --profile vlm --profile joycaption down
 
 ## 邊框（畫面周圍的黑邊、色條、卡面外框）
 
-畫面周圍的邊框（上下黑邊、左右黑邊、任何顏色的色條或白框，以及遊戲卡面的圓角細外框）沒寫進 caption 時，會被學進 LoRA，生成時也會畫出邊框。
+畫面周圍的邊框（上下黑邊、左右黑邊、任何顏色的色條或白框，以及遊戲卡面的圓角細外框）會被學進 LoRA，生成時也會畫出邊框。在 caption 加上關鍵字只能讓模型把邊框和關鍵字連在一起；大部分圖片都有邊框時（例如遊戲卡面的角色），邊框還是會被學成角色的一部分，負面提示也去不乾淨。這種情況請用「裁掉邊框」。
 
-- **偵測**：匯入時會自動偵測。這個功能加入前匯入的圖片，會在打開專案時自動在背景偵測；也可以用圖庫工具列的「▣ 邊框」→「偵測邊框」手動偵測。有邊框的圖片，卡片右上角會顯示 ▣；滑鼠移上去會列出是哪幾邊、各佔畫面多少（卡面外框則顯示「卡面外框（圓角）」）。
+- **偵測**：匯入時會自動偵測。這個功能加入前匯入的圖片，會在打開專案時自動在背景偵測；也可以用圖庫工具列的「▣ 邊框 / 色塊」→「偵測邊框和白色色塊」手動偵測。有邊框的圖片，卡片右上角會顯示 ▣；滑鼠移上去會列出是哪幾邊、各佔畫面多少（卡面外框則顯示「卡面外框（圓角）」）。
 - **偵測得到的框**：任何顏色都可以。只有一邊、上下、左右、L 形或四邊都有，都偵測得到。角色疊在上下色條上的特效畫面也算，色條被蓋住一大半也偵測得到。
-- **卡面外框**：遊戲卡面的細外框加圓角也偵測得到，包括圓角是透明的卡面，和被裁掉一邊的卡面。在加入卡面偵測之前就偵測過的圖片會保留舊的結果，請用「▣ 邊框」→「重新偵測全部圖片」重跑一次，才會標出卡面（手動標記會保留）。
-- **一鍵加入關鍵字**：用同一個選單，或到設定 →「標籤格式 / 分級」開啟「有邊框的圖片加上關鍵字」。關鍵字預設是 `border`，可以改成例如 `letterboxed`，多個用逗號分隔。和白色色塊一樣，關鍵字是在組 caption 時加上的，所以重新標註也不會消失。訓練完成後，生成時把關鍵字放進負面提示。
-- **找出、批次處理、修正誤判**：和白色色塊相同。選單可以只顯示、選取或刪除有邊框的圖片。偵測錯誤時，用編輯器上方的「▣ 有邊框／沒有邊框」手動標記，按 ↺ 改回偵測結果。
-- 送 Civitai 或本機訓練時，範例提示會拿掉這個關鍵字，並把它加進範例的負面提示。放大或還原圖片不會改變偵測結果。
-- **不會自動裁掉邊框**：特效畫面的角色常常疊在色條上，直接裁掉會切到頭髮或身體。
+- **卡面外框**：遊戲卡面的細外框加圓角也偵測得到，包括圓角是透明的卡面，和被裁掉一邊的卡面。舊版的偵測結果（沒有卡面判斷、沒有裁切範圍）會在打開專案時自動重新偵測，手動標記會保留。
+- **裁掉邊框（推薦）**：用「▣ 邊框 / 色塊」→「匯出 / 訓練時裁掉邊框」，或到設定 →「標籤格式 / 分級」開啟同名選項。
+  - 只在匯出 zip、上傳 Civitai、本機訓練（AI Toolkit）時才裁，存著的原圖不變，隨時可以關掉。開啟或關閉後都要重新訓練 LoRA 才會生效。
+  - 色條裁到內緣，連同緊貼著的分隔線；卡面裁掉細線、內圈的白邊和圓角，四個角不會留下圓角。卡片會顯示 ▣✂，滑鼠移上去會列出每一邊裁掉多少；編輯器裡的虛線框是留下來的範圍，外面調暗的部分會被裁掉。
+  - **檢視裁掉後的圖**：「▣ 邊框 / 色塊」→「檢視裁掉後的圖」用格狀列出匯出 / 訓練時實際使用的圖，和原尺寸 → 裁切後的尺寸（還沒開啟裁掉邊框時也可以先預覽）。點一張會打開編輯器並顯示裁切後的圖，左上角的按鈕或快捷鍵 C 切換原圖 / 裁切後，← → 換到下一張。裁錯的圖標記為「沒有邊框」就不會裁，或直接刪除；關掉編輯器後審查畫面會跟著更新。
+  - 裁掉的圖不加邊框關鍵字，也會拿掉描述邊框的標籤（`border`、`black border`、`pillarboxed`、`letterboxed`、`rounded corners`，卡面再拿掉 `card (medium)`）和寫到 pillarbox / letterbox 的句子。
+  - 角色疊在色條上時，色條上的那一部分會一起裁掉。
+  - 只手動標記「有邊框」、偵測不到位置的圖不會裁；開啟關鍵字時這些圖會加上關鍵字。
+- **一鍵加入關鍵字**：用同一個選單，或到設定 →「標籤格式 / 分級」開啟「有邊框的圖片加上關鍵字」。關鍵字預設是 `border`，可以改成例如 `letterboxed`，多個用逗號分隔。和白色色塊一樣，關鍵字是在組 caption 時加上的，所以重新標註也不會消失。生成時把關鍵字放進負面提示。只有少數圖片有邊框時這樣就夠；大部分圖片都有邊框時請改用裁掉邊框。
+- **找出、批次處理、修正誤判**：和白色色塊相同。「只顯示有邊框的圖」之後，「選取」和「刪除」的對象就是有邊框的圖。偵測錯誤時，用編輯器上方的「▣ 有邊框／沒有邊框」手動標記，按 ↺ 改回偵測結果。
+- 送 Civitai 或本機訓練時，範例提示會拿掉這個關鍵字；開啟關鍵字或裁掉邊框時，也會把它加進範例的負面提示。放大或還原圖片不會改變偵測結果和裁切範圍（範圍是用比例記錄的）。
 - **不算邊框的情況**：
   - 貼在邊緣的白色色塊（遮住其他人的白色矩形）：歸在白色色塊。
   - 沒有圓角的 1 px 細線：影片邊緣常有。
   - 場景裡的牆或門：有漸層、紋理，或左右顏色不同。
 - **可能偵測不到**：有雜訊顆粒的色條、被遮住太多的色條。這些可以手動標記。
 - 偵測方式：每一邊各找一條從邊緣開始、顏色一致、內緣是直線的色條。只有一條時，色條要完全平；成對的色條（上下、左右或相鄰兩邊）要是同一個顏色。卡面外框則是看四邊最外 1–3 行有沒有顏色接近一致的細線，再加上四個角是圓角（角落外側不是線的顏色，或是透明的）。
-- API：`POST /api/projects/{id}/frames/scan`（`{"force": true}` 重新偵測全部）；MCP：`detect_frames`；設定 `frame_tag_auto` / `frame_tag`。每張圖的 `frame` = `{sides: {top|bottom|left|right: 厚度 0–1}, colors, card, override}`（`null` = 尚未偵測），另有 `has_frame`、`frame_tag_applied`。
+- 裁切範圍的算法：色條從偵測到的內緣再往內，吃掉「整行顏色一致」的行（分隔線、陰影，最多再 1.5%）；卡面是細線加上內圈一致的行，再加上圓角沿對角線的長度（最多短邊的 6%）。裁完剩不到原圖寬或高的 25% 時不裁。
+- API：`POST /api/projects/{id}/frames/scan`（不帶參數 = 尚未偵測和舊版的結果；`{"force": true}` 重新偵測全部）；MCP：`detect_frames`；設定 `frame_crop` / `frame_tag_auto` / `frame_tag`。每張圖的 `frame` = `{sides: {top|bottom|left|right: 厚度 0–1}, colors, card, crop: {邊: 裁掉的比例}, v, override}`（`null` = 尚未偵測），另有 `has_frame`、`frame_tag_applied`、`frame_cropped`（匯出 / 訓練時會裁掉）、`frame_stale`（舊版的結果，會自動重新偵測）、`cropped_url`（裁切後的圖，和匯出的相同；加 `&size=360` 取得 WebP 縮圖）、`cropped_size`（裁切後的寬高）。
 
 ## 放大與降噪（waifu2x）
 
@@ -266,6 +274,7 @@ JoyCaption Beta One 內建「Danbooru tag list」模式。設定面板「Danboor
   CODEX_CREDS_DIR=/home/<你>/.codex
   ```
   映像檔裡會安裝 Claude Code CLI；Codex 的執行檔用掛進來的 `~/.codex` 裡的。這兩個資料夾以讀寫掛載，才能更新登入權杖；CLI 會以這兩個資料夾擁有者的身分執行，檔案不會變成 root 的。
+- **模型**：Claude 的選單是別名 `sonnet`（預設）、`opus`、`haiku`、`fable`，CLI 會對應到最新的模型，選單上會標出目前是哪一個（Sonnet 5.5、Opus 5.5、Haiku 5.5、Fable 5.2）。Codex 的選單列出你的帳號能用的模型，依 Codex 的順序排列（不能看圖的模型不列）。這份清單來自 Codex 自己的快取，超過 6 小時 app 會在背景執行 `codex debug models` 更新（只抓模型目錄，不用額度），不用打開 Codex 也看得到新模型。要自己指定清單，設定 `CLAUDE_MODELS` / `CODEX_MODELS`。
 - **安全**：Claude 關掉所有工具（`--tools ""`）並用 `--safe-mode`（不載入你設定裡的 hooks、MCP 伺服器、外掛和 CLAUDE.md）；Codex 用唯讀沙箱、關掉內建工具並加上 `--ignore-user-config`。它們只看得到圖片和提示。
 - Claude 和 Codex 可能拒絕描述成人內容，被拒絕的圖片會標成失敗；NSFW 資料集請用 JoyCaption。
 - API：`POST /api/projects/{id}/ai-tag`（`engine`、`model`、`content`、`tag_mode`、`ids`、`only_untagged`）、`POST /api/projects/{id}/refine`（`engine`、`model`、`target`、`instructions`、`ids`）、`POST /bulk` 的 `undo_refine`；`GET /api/system` → `cli` 顯示兩個 CLI 有沒有安裝、登入，以及可選的模型。MCP 工具 `tag_with_claude_or_codex`、`refine_captions`。
@@ -475,9 +484,9 @@ curl -OJ "http://localhost:7870/api/projects/<id>/export?format=civitai"
 | `VLM_BACKEND` | `openai` | `openai`（OpenAI 相容）/ `anthropic` / `none` |
 | `VLM_BASE_URL` / `VLM_MODEL` / `VLM_API_KEY` | Ollama | OpenAI 相容端點設定 |
 | `VLM_TIMEOUT` | `180` | VLM 請求逾時秒數 |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` / `ANTHROPIC_EFFORT` | 空 / `claude-opus-5-5` / `low` | `VLM_BACKEND=anthropic` 時使用（已啟用伺服器端 refusal fallback） |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` / `ANTHROPIC_EFFORT` | 空 / `claude-opus-5-5` / `low` | `VLM_BACKEND=anthropic` 時使用。Fable 5.2 / 5.1、Opus 5.5 / 5、Sonnet 5.5 會啟用伺服器端 refusal fallback；Haiku 4.5 以前的舊模型不送 effort |
 | `CLAUDE_CREDS_DIR` / `CODEX_CREDS_DIR` | 空 | 主機上已登入的 Claude Code / Codex 資料夾（`/home/<你>/.claude`、`/home/<你>/.codex`），見 [Claude / Codex](#claude--codex訂閱帳號) |
-| `CLAUDE_MODELS` / `CODEX_MODELS` / `CLI_EFFORT` | `sonnet,opus,haiku,fable` / 讀 Codex 的模型清單 / `low` | Claude / Codex 可選的模型和推理強度 |
+| `CLAUDE_MODELS` / `CODEX_MODELS` / `CLI_EFFORT` | `sonnet,opus,haiku,fable` / 讀 Codex 的模型清單 / `low` | Claude / Codex 可選的模型和推理強度。Claude 的別名由 CLI 對應到最新版（目前是 Sonnet 5.5、Opus 5.5、Haiku 5.5、Fable 5.2，選單上會標出來），也可以寫完整名稱（例如 `claude-opus-5-5`）。Codex 的清單依帳號，超過 6 小時會在背景用 `codex debug models` 更新 |
 | `ALLOW_PRIVATE_URLS` | `0` | 「從網址匯入」是否允許內網位址（預設關閉以避免 SSRF） |
 | `MAX_UPLOAD_MB` | `2048` | 單一上傳檔案的大小上限（MB，zip 也算一個檔案；一次上傳幾個檔案都可以；`0` = 不限制） |
 | `AITOOLKIT_URL` | Docker Compose 為 `http://aitoolkit:8675`，其他為空 | 本機訓練：AI Toolkit 服務的網址。不用 Docker 時一定要設（例如 `http://localhost:8675`），否則訓練頁一直顯示還沒設定 |
@@ -525,7 +534,7 @@ app/
     refine.py        用 Claude / Codex 修正既有的標籤與自然語句
     postprocess.py   門檻、排序、修剪群組、黑名單、caption 組合
     blocks.py        白色色塊（遮擋用的白色矩形）偵測
-    frames.py        邊框（上下 / 左右黑邊、色條）偵測
+    frames.py        邊框（上下 / 左右黑邊、色條、卡面外框）偵測與裁切範圍
 web/                 WebUI（純 HTML/CSS/JS，無需建置）
 docker/
   joycaption.Dockerfile  JoyCaption 用的 vLLM 映像檔
